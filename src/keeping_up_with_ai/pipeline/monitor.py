@@ -57,7 +57,15 @@ from keeping_up_with_ai.ingestion.enricher import enrich_article
 from keeping_up_with_ai.ingestion.normalizer import normalize_article
 from keeping_up_with_ai.ingestion.rss_reader import fetch_rss_feed_conditional
 from keeping_up_with_ai.llm.batch import BatchProcessor
-from keeping_up_with_ai.llm.laya_shadow import is_laya_active, run_laya_shadow_triage
+from keeping_up_with_ai.pipeline.engine import (
+    deliver_pending_notifications,
+    persist_normalized_articles,
+    promote_arxiv,
+    run_retention_maintenance,
+)
+from keeping_up_with_ai.pipeline.jobs import get_queue_stats
+from keeping_up_with_ai.pipeline.state import PENDING_DASHBOARD_STAGES
+from keeping_up_with_ai.pipeline.worker import AnalysisWorker
 from keeping_up_with_ai.ranking.scorer import score_article
 from keeping_up_with_ai.config.sources import DEFAULT_SOURCES
 from keeping_up_with_ai.database.storage import save_article
@@ -101,18 +109,20 @@ class ContinuousMonitor:
         self.running = False
         self.stop_event = threading.Event()
         self._last_heartbeat_time = 0.0
+        self._last_retention_time = time.time()
         self.last_analysis_stats = {"attempted": 0, "completed": 0, "failed": 0}
 
         init_db(self.db_path)
         self.init_source_states()
         with self._open_conn() as conn:
             reclassify_unprocessed_arxiv_articles(conn=conn)
-        self.batch_processor = BatchProcessor(
-            provider=self.provider,
-            batch_size=self.batch_size,
-            max_retries=self.max_retries,
+        self.analysis_worker = AnalysisWorker(
             db_path=self.db_path,
+            provider=self.provider,
+            max_retries=self.max_retries,
+            enrich=True,
         )
+        self.batch_processor = self.analysis_worker.batch_processor
 
     def _open_conn(self):
         conn = get_connection(self.db_path)
@@ -220,32 +230,9 @@ class ContinuousMonitor:
             else:
                 surviving = []
 
-            # Persist newly discovered articles into DB and pipeline queue
+            # Persist newly discovered articles into DB and pipeline queue via shared engine
             with self._open_conn() as conn:
-                for article in surviving:
-                    try:
-                        is_new = save_article(article, conn=conn)
-                        if is_new:
-                            # Retrieve assigned article id
-                            c = conn.cursor()
-                            c.execute("SELECT id FROM articles WHERE link = ?", (article["link"],))
-                            row = c.fetchone()
-                            if row:
-                                aid = row["id"]
-                                is_arxiv = is_arxiv_article(name, article.get("link", ""))
-                                initial_stage = "STORED" if is_arxiv else "NEW"
-                                conn.execute(
-                                    """
-                                    INSERT OR IGNORE INTO article_pipeline_state (
-                                        article_id, stage, created_at, updated_at
-                                    ) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                                    """,
-                                    (aid, initial_stage),
-                                )
-                                logger.info("[ARTICLE %d] stored (stage: %s)", aid, initial_stage)
-                                new_inserted += 1
-                    except Exception as save_err:
-                        logger.error("[%s] storage error for '%s': %s", name.upper(), article.get("link"), save_err)
+                new_inserted = persist_normalized_articles(surviving, conn=conn)
 
                 # Update source state on success
                 conn.execute(
@@ -308,311 +295,28 @@ class ContinuousMonitor:
         Returns count of newly promoted articles.
         """
         with self._open_conn() as conn:
-            promoted_ids = promote_top_arxiv_candidates(
-                daily_budget=self.arxiv_daily_budget,
-                conn=conn,
-            )
-            return len(promoted_ids)
+            return promote_arxiv(daily_budget=self.arxiv_daily_budget, conn=conn)
 
     def process_pending_articles(self) -> int:
         """
-        Process unanalyzed articles currently in the pipeline queue.
-        Stages:
-          1. Webpage Content Enrichment (with fallback)
-          2. Optional Laya Shadow Triage
-          3. Qwen Structured Analysis (with retry)
+        Process up to `self.batch_size` pending articles via the shared AnalysisWorker.
         Returns count of successfully analyzed articles.
         """
-        with self._open_conn() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT a.id, a.title, a.link, a.summary, a.source, a.published_at, a.content,
-                       p.stage, p.analysis_attempts
-                FROM articles a
-                JOIN article_pipeline_state p ON a.id = p.article_id
-                WHERE p.stage IN ('NEW', 'ENRICHED', 'ANALYSIS_PENDING')
-                ORDER BY
-                    CASE WHEN a.published_at IS NULL OR trim(a.published_at) = ''
-                         THEN 1 ELSE 0 END,
-                    a.published_at DESC,
-                    a.id DESC
-                LIMIT ?
-                """,
-                (self.batch_size,),
-            )
-            pending_articles = [dict(r) for r in cursor.fetchall()]
-
-        if not pending_articles:
-            self.last_analysis_stats = {"attempted": 0, "completed": 0, "failed": 0}
-            return 0
-
-        attempted_count = len(pending_articles)
-        completed_count = 0
-        failed_count = 0
-        for art in pending_articles:
-            if self.stop_event.is_set():
-                break
-
-            aid = art["id"]
-            stage = art["stage"]
-
-            # --- STAGE 1: ENRICHMENT ---
-            if stage == "NEW":
-                try:
-                    with self._open_conn() as conn:
-                        enriched_rec = enrich_article(aid, conn=conn)
-                        st = enriched_rec.get("enrichment_status")
-                        if st == "enriched":
-                            logger.info("[ARTICLE %d] enrichment complete", aid)
-                        elif st == "not_needed":
-                            logger.info("[ARTICLE %d] enrichment not needed (RSS summary sufficient)", aid)
-                        else:
-                            logger.warning(
-                                "[ARTICLE %d] enrichment failed: %s (falling back to RSS summary)",
-                                aid,
-                                enriched_rec.get("enrichment_error"),
-                            )
-
-                        conn.execute(
-                            """
-                            UPDATE article_pipeline_state SET
-                                stage = 'ENRICHED',
-                                enrichment_attempts = enrichment_attempts + 1,
-                                updated_at = CURRENT_TIMESTAMP
-                            WHERE article_id = ?
-                            """,
-                            (aid,),
-                        )
-                        conn.commit()
-                except Exception as enrich_exc:
-                    logger.error("[ARTICLE %d] enrichment error: %s. Proceeding to analysis.", aid, enrich_exc)
-                    with self._open_conn() as conn:
-                        conn.execute(
-                            """
-                            UPDATE article_pipeline_state SET
-                                stage = 'ENRICHED',
-                                enrichment_attempts = enrichment_attempts + 1,
-                                last_error = ?,
-                                updated_at = CURRENT_TIMESTAMP
-                            WHERE article_id = ?
-                            """,
-                            (str(enrich_exc), aid),
-                        )
-                        conn.commit()
-
-            # --- STAGE 2: OPTIONAL LAYA SHADOW TRIAGE ---
-            if is_laya_active():
-                try:
-                    laya_result = run_laya_shadow_triage(art)
-                    if laya_result:
-                        pred = laya_result.get("prediction")
-                        meta_json = json.dumps(laya_result)
-                        logger.info("[ARTICLE %d] Laya shadow triage: %s", aid, pred)
-                        with self._open_conn() as conn:
-                            conn.execute(
-                                """
-                                UPDATE article_pipeline_state SET
-                                    laya_status = ?,
-                                    laya_prediction = ?,
-                                    laya_metadata = ?,
-                                    updated_at = CURRENT_TIMESTAMP
-                                WHERE article_id = ?
-                                """,
-                                (laya_result.get("status", "completed"), pred, meta_json, aid),
-                            )
-                            conn.commit()
-                except Exception as laya_exc:
-                    logger.warning("[ARTICLE %d] Laya shadow triage failed: %s. Continuing.", aid, laya_exc)
-
-            # --- STAGE 3: QWEN ANALYSIS ---
-            logger.info("[ARTICLE %d] analysis started", aid)
-            # Fetch latest article data including any enriched content
-            with self._open_conn() as conn:
-                cursor = conn.cursor()
-                cursor.execute("SELECT * FROM articles WHERE id = ?", (aid,))
-                fresh_art = dict(cursor.fetchone())
-
-            try:
-                with self._open_conn() as conn:
-                    analysis_summary = self.batch_processor.process_single_article(fresh_art, conn=conn)
-
-                    if analysis_summary["status"] == "completed":
-                        score = analysis_summary.get("relevance_score")
-                        logger.info("[ARTICLE %d] analysis complete (relevance: %s)", aid, score)
-                        conn.execute(
-                            """
-                            UPDATE article_pipeline_state SET
-                                stage = 'ANALYZED',
-                                analysis_attempts = analysis_attempts + ?,
-                                last_error = NULL,
-                                updated_at = CURRENT_TIMESTAMP
-                            WHERE article_id = ?
-                            """,
-                            (analysis_summary.get("attempts", 1), aid),
-                        )
-                        conn.commit()
-                        completed_count += 1
-                    else:
-                        failed_count += 1
-                        err = analysis_summary.get("error", "Unknown error")
-                        logger.error("[ARTICLE %d] analysis failed: %s", aid, err)
-                        conn.execute(
-                            """
-                            UPDATE article_pipeline_state SET
-                                stage = CASE WHEN analysis_attempts >= ? THEN 'FAILED' ELSE 'ANALYSIS_PENDING' END,
-                                analysis_attempts = analysis_attempts + ?,
-                                last_error = ?,
-                                updated_at = CURRENT_TIMESTAMP
-                            WHERE article_id = ?
-                            """,
-                            (self.max_retries, analysis_summary.get("attempts", 1), err, aid),
-                        )
-                        conn.commit()
-            except Exception as batch_exc:
-                failed_count += 1
-                logger.error("[ARTICLE %d] analysis exception: %s", aid, batch_exc)
-                with self._open_conn() as conn:
-                    conn.execute(
-                        """
-                        UPDATE article_pipeline_state SET
-                            stage = CASE WHEN analysis_attempts >= ? THEN 'FAILED' ELSE 'ANALYSIS_PENDING' END,
-                            analysis_attempts = analysis_attempts + 1,
-                            last_error = ?,
-                            updated_at = CURRENT_TIMESTAMP
-                        WHERE article_id = ?
-                        """,
-                        (self.max_retries, str(batch_exc), aid),
-                    )
-                    conn.commit()
-
-        self.last_analysis_stats = {
-            "attempted": attempted_count,
-            "completed": completed_count,
-            "failed": failed_count,
-        }
-        return completed_count
+        stats = self.analysis_worker.run_batch(limit=self.batch_size)
+        self.last_analysis_stats = stats
+        return stats["completed"]
 
     def send_notifications(self) -> int:
         """
-        Deliver analyzed articles to Telegram with article-level deduplication.
+        Deliver analyzed articles to Telegram with explicit delivery state tracking.
         Returns count of sent notifications.
         """
-        with self._open_conn() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT a.id as article_id, a.title, a.source, a.published_at, a.link,
-                       an.relevance_score, an.novelty, an.confidence, an.event_type, an.summary
-                FROM articles a
-                JOIN article_analysis an ON a.id = an.article_id
-                JOIN article_pipeline_state p ON a.id = p.article_id
-                WHERE p.stage = 'ANALYZED' AND an.status = 'completed'
-                ORDER BY a.id ASC
-                """
-            )
-            analyzed = [dict(r) for r in cursor.fetchall()]
-
-        if not analyzed:
-            return 0
-
-        config = TelegramConfig.from_env()
-        sent_count = 0
-
-        for art in analyzed:
-            aid = art["article_id"]
-
-            # Compute score deterministically
-            scoring_payload = {
-                "article_id": aid,
-                "title": art["title"],
-                "source": art["source"],
-                "published_at": art.get("published_at"),
-                "relevance_score": art.get("relevance_score"),
-                "novelty": art.get("novelty"),
-                "confidence": art.get("confidence", 1.0),
-                "event_type": art.get("event_type"),
-                "status": "completed",
-            }
-            ranked = score_article(scoring_payload)
-            final_score = ranked.final_score if ranked else 0.0
-
-            # Check if Telegram is configured
-            if not config.enabled or not config.bot_token or not config.chat_id:
-                # Mark as processed without sending
-                with self._open_conn() as conn:
-                    conn.execute(
-                        "UPDATE article_pipeline_state SET stage = 'NOTIFIED', updated_at = CURRENT_TIMESTAMP WHERE article_id = ?",
-                        (aid,),
-                    )
-                    record_article_delivery(aid, channel="telegram", score=final_score, status="skipped", conn=conn)
-                    conn.commit()
-                continue
-
-            # Check importance threshold
-            if final_score < config.min_score:
-                logger.debug(
-                    "[TELEGRAM] Article %d score (%.3f) below threshold (%.2f); skipping",
-                    aid,
-                    final_score,
-                    config.min_score,
-                )
-                with self._open_conn() as conn:
-                    conn.execute(
-                        "UPDATE article_pipeline_state SET stage = 'NOTIFIED', updated_at = CURRENT_TIMESTAMP WHERE article_id = ?",
-                        (aid,),
-                    )
-                    record_article_delivery(aid, channel="telegram", score=final_score, status="skipped", conn=conn)
-                    conn.commit()
-                continue
-
-            # Check deduplication
-            with self._open_conn() as conn:
-                already_delivered = is_article_delivered(aid, channel="telegram", conn=conn)
-
-            if already_delivered:
-                with self._open_conn() as conn:
-                    conn.execute(
-                        "UPDATE article_pipeline_state SET stage = 'NOTIFIED', updated_at = CURRENT_TIMESTAMP WHERE article_id = ?",
-                        (aid,),
-                    )
-                    conn.commit()
-                continue
-
-            # Deliver update
-            message = format_telegram_update(
-                {**art, "final_score": final_score},
-                position=1,
-                total=1,
-            )
-            try:
-                send_telegram_message(config.bot_token, config.chat_id, message)
-                logger.info("[ARTICLE %d] notification sent", aid)
-                sent_count += 1
-                with self._open_conn() as conn:
-                    conn.execute(
-                        "UPDATE article_pipeline_state SET stage = 'NOTIFIED', updated_at = CURRENT_TIMESTAMP WHERE article_id = ?",
-                        (aid,),
-                    )
-                    record_article_delivery(aid, channel="telegram", score=final_score, status="sent", conn=conn)
-                    conn.commit()
-            except TelegramDeliveryError as tele_err:
-                logger.error("[TELEGRAM] failed for article %d: %s", aid, tele_err)
-                with self._open_conn() as conn:
-                    conn.execute(
-                        """
-                        UPDATE article_pipeline_state SET
-                            notification_attempts = notification_attempts + 1,
-                            last_error = ?,
-                            updated_at = CURRENT_TIMESTAMP
-                        WHERE article_id = ?
-                        """,
-                        (str(tele_err), aid),
-                    )
-                    record_article_delivery(aid, channel="telegram", score=final_score, status="failed", conn=conn)
-                    conn.commit()
-
-        return sent_count
+        counts = deliver_pending_notifications(
+            config=TelegramConfig.from_env(),
+            db_path=self.db_path,
+            mark_skipped_if_disabled=True,
+        )
+        return counts["sent"]
 
     def send_notification_for_article(
         self,
@@ -701,12 +405,26 @@ class ContinuousMonitor:
                 break
             time.sleep(1.0)
 
-    def step(self, force_poll: bool = False) -> Dict[str, int]:
-        """Execute one complete monitoring cycle."""
+    def step(self, force_poll: bool = False, *, run_analysis: bool = True) -> Dict[str, int]:
+        """Execute one monitoring cycle (ingestion + arXiv promotion + optional sync analysis + delivery)."""
         inserted = self.poll_due_sources(force_all=force_poll)
         promoted = self.select_and_promote_arxiv_articles()
-        analyzed = self.process_pending_articles()
+        if run_analysis:
+            analyzed = self.process_pending_articles()
+        else:
+            analyzed = 0
         notified = self.send_notifications()
+
+        now = time.time()
+        # Run retention maintenance at most once every 24h in continuous mode
+        if now - self._last_retention_time >= 86400:
+            try:
+                ret = run_retention_maintenance(db_path=self.db_path)
+                if ret.get("enabled") and (ret.get("archived") or ret.get("deleted")):
+                    logger.info("[RETENTION] archived=%d deleted=%d", ret["archived"], ret["deleted"])
+            except Exception as ret_exc:
+                logger.warning("[RETENTION] maintenance error: %s", ret_exc)
+            self._last_retention_time = now
 
         analysis_stats = getattr(
             self,
@@ -714,7 +432,6 @@ class ContinuousMonitor:
             {"attempted": analyzed, "completed": analyzed, "failed": 0},
         )
 
-        now = time.time()
         if now - self._last_heartbeat_time >= self.heartbeat_interval:
             self.update_heartbeat("running")
             self.log_heartbeat_summary()
@@ -730,26 +447,30 @@ class ContinuousMonitor:
         }
 
     def run_continuous(self) -> None:
-        """Main monitoring loop. Runs until interrupted."""
+        """Main monitoring loop with decoupled background analysis worker."""
         self.running = True
         logger.info("[MONITOR] Starting continuous intelligence monitor (PID: %d)", os.getpid())
         self.update_heartbeat("running")
         self.log_heartbeat_summary()
         self._last_heartbeat_time = time.time()
 
+        self.analysis_worker.start()
         try:
             while not self.stop_event.is_set():
-                self.step()
+                # Analysis runs asynchronously in self.analysis_worker so slow LLM never blocks polling
+                self.step(run_analysis=False)
                 if not self.stop_event.is_set():
                     self.sleep_until_next_due_source()
         finally:
-            logger.info("[MONITOR] Shutdown signal received. Exiting cleanly...")
+            logger.info("[MONITOR] Shutdown signal received. Stopping analysis worker...")
+            self.analysis_worker.stop(timeout=10.0)
             self.update_heartbeat("stopped")
             self.running = False
 
     def stop(self) -> None:
-        """Signal the monitor to shut down gracefully."""
+        """Signal the monitor and its analysis worker to shut down gracefully."""
         self.stop_event.set()
+        self.analysis_worker.stop(timeout=0.1)
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:

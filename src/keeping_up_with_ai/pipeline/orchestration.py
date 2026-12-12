@@ -10,14 +10,18 @@ import os
 import re
 from typing import Optional
 
-from keeping_up_with_ai.delivery import TelegramConfig, deliver_ranked_articles
+from keeping_up_with_ai.config.settings import LLM_BATCH_SIZE, LLM_MAX_RETRIES
+from keeping_up_with_ai.database.connection import db_session
+from keeping_up_with_ai.delivery.telegram import TelegramConfig, deliver_ranked_articles
 from keeping_up_with_ai.ingestion.pipeline import run_pipeline
-from keeping_up_with_ai.llm.batch import BatchProcessor, get_unprocessed_articles
+from keeping_up_with_ai.pipeline.engine import promote_arxiv, run_retention_maintenance
+from keeping_up_with_ai.pipeline.jobs import enqueue_article
+from keeping_up_with_ai.pipeline.state import STAGE_NEW, STAGE_STORED
+from keeping_up_with_ai.pipeline.worker import AnalysisWorker
 from keeping_up_with_ai.ranking import (
     get_completed_articles_for_ranking,
     rank_articles,
 )
-from keeping_up_with_ai.database.retention import prune_articles
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +159,7 @@ def run_full_pipeline(
         }
     }
 
-    retention_report = prune_articles(db_path=db_path, days=retention_days)
+    retention_report = run_retention_maintenance(db_path=db_path, days=retention_days)
     result["retention"] = retention_report
     if retention_report.get("enabled"):
         logger.info(
@@ -203,36 +207,34 @@ def run_full_pipeline(
             for row in cursor.fetchall():
                 aid = row["id"]
                 is_arxiv = is_arxiv_article(row["source"] or "", row["link"] or "")
-                init_stage = "STORED" if is_arxiv else "NEW"
-                cursor.execute(
-                    """
-                    INSERT OR IGNORE INTO article_pipeline_state (
-                        article_id, stage, created_at, updated_at
-                    ) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                    """,
-                    (aid, init_stage),
-                )
+                init_stage = STAGE_STORED if is_arxiv else STAGE_NEW
+                enqueue_article(aid, stage=init_stage, conn=conn)
             conn.commit()
 
+        # Promote eligible STORED arXiv articles within daily UTC budget
+        promote_arxiv(db_path=db_path)
+
         try:
-            processor = BatchProcessor(
-                provider=provider,
-                batch_size=analysis_limit,
-                max_retries=max_retries,
+            effective_limit = analysis_limit if analysis_limit is not None else LLM_BATCH_SIZE
+            effective_retries = max_retries if max_retries is not None else LLM_MAX_RETRIES
+            worker = AnalysisWorker(
                 db_path=db_path,
+                provider=provider,
+                max_retries=effective_retries,
+                enrich=True,
             )
-            report = processor.run(limit=analysis_limit)
+            stats = worker.run_batch(limit=effective_limit)
             result["analysis"] = {
-                "total_attempted": report.total_attempted,
-                "completed": report.completed,
-                "failed": report.failed,
-                "retries_attempted": report.retries_attempted,
+                "total_attempted": stats["attempted"],
+                "completed": stats["completed"],
+                "failed": stats["failed"],
+                "retries_attempted": 0,
             }
             logger.info(
                 "Analysis complete: %d attempted, %d completed, %d failed",
-                report.total_attempted,
-                report.completed,
-                report.failed,
+                stats["attempted"],
+                stats["completed"],
+                stats["failed"],
             )
         except Exception as exc:
             from keeping_up_with_ai.llm.exceptions import LLMConfigurationError
