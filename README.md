@@ -1,187 +1,82 @@
-# Keeping Up With AI
+# Keeping Up With AI (V2 Development)
 
 A personal AI news digest that collects important AI updates, analyzes them locally, and ranks them by importance.
 
-## What it does
+## Directory Structure
 
-The pipeline works like this:
-
-AI Sources → Ingestion → Deduplication → Web Enrichment → AI Analysis → Ranking → Dashboard / Telegram
-
-It currently collects from:
-
-- OpenAI News
-- Google DeepMind
-- Microsoft Research
-- Hugging Face
-- MIT Technology Review AI
-- Hacker News AI
-- arXiv CS.AI
-
-New articles are checked automatically at different intervals.
-
-## Tech Stack
-
-- Python
-- SQLite
-- FastAPI
-- Jinja2
-- Ollama
-- Qwen 3 4B
-- Telegram Bot API
-- macOS launchd
-
-The AI model runs locally using Ollama.
-
-## AI Analysis
-
-Each article is analyzed for:
-
-- Relevance
-- Summary
-- Key points
-- Topics
-- Technologies
-- Companies
-- Models
-- Event type
-- Novelty
-- Confidence
-
-Articles are then given an importance score based on relevance, novelty, recency, and confidence.
-
-## Setup
-
-Clone the repository:
-
-```bash
-git clone https://github.com/AbhinavReddy118/Ai_news_digest.git
-cd Ai_news_digest
+```text
+ai_news_digest_v2/
+├── src/keeping_up_with_ai/
+│   ├── cli.py                 # Batch pipeline CLI (`ai-news-digest`)
+│   ├── config/                # Settings (.env) and RSS source registry
+│   ├── database/              # SQLite connection, CRUD, retention, DB audit
+│   ├── ingestion/             # RSS/Atom fetching, normalization, HTML enrichment, health
+│   ├── processing/            # Deduplication & arXiv budget gating
+│   ├── llm/                   # Provider abstraction (Mock, Ollama, OpenAI-compatible), batch & prompts
+│   ├── ranking/               # Deterministic 5-factor importance scoring
+│   ├── delivery/              # Telegram Bot API delivery & deduplication
+│   ├── pipeline/              # Continuous monitor (`ai-news-monitor`) & batch orchestration
+│   └── web/                   # FastAPI dashboard (`ai-news-web`), Jinja2 templates & static CSS
+├── tests/
+│   ├── unit/                  # Isolated unit tests
+│   └── integration/           # Pipeline, monitor, web, and evaluation integration tests
+├── evaluation/                # Phase 0.2–0.4 datasets and evaluation runners
+├── examples/                  # Standalone demonstration scripts
+├── deploy/macos/              # macOS launchd plists and shell wrappers
+├── scripts/                   # Operational utility scripts (labeling CLI)
+├── docs/v2/                   # V2 architecture, baselines, and phase reports
+├── data/                      # Local SQLite database (gitignored)
+├── logs/                      # Runtime logs (gitignored)
+├── pyproject.toml             # Authoritative packaging, dependencies, CLI & pytest config
+├── requirements.txt           # Runtime dependency list
+└── .env.example               # Safe environment template
 ```
 
-Create the virtual environment:
+## Setup & Installation
+
+Create or activate a virtual environment and install the package in editable mode:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e ".[dev]"
 ```
 
-## Ollama
-
-Install Ollama and download the model:
+For safe offline development, copy `.env.example` to `.env`:
 
 ```bash
-ollama pull qwen3:4b
+cp .env.example .env
 ```
 
-Check that the model is available:
+By default, `.env.example` configures `LLM_PROVIDER=mock` and `TELEGRAM_ENABLED=false` so development and tests never call external APIs or send Telegram messages.
+
+## Running the Application
+
+Installed CLI entry points (or `python -m ...`):
 
 ```bash
-ollama list
+# Single batch pipeline run
+ai-news-digest --output text
+# or: python -m keeping_up_with_ai.cli --output text
+
+# Continuous monitor
+ai-news-monitor
+# or: python -m keeping_up_with_ai.pipeline.monitor
+
+# FastAPI web dashboard (http://127.0.0.1:5000)
+ai-news-web
+# or: python -m uvicorn keeping_up_with_ai.web.app:app --host 127.0.0.1 --port 5000
 ```
 
-The model is not included in the repository and must be downloaded separately.
+## Runtime Directory & V1/V2 Isolation
 
-## Configuration
+- Runtime files (`data/news_digest.db`, `logs/`, `.env`) resolve relative to `BASE_DIR` (the repository root containing `pyproject.toml`, overridable via `AI_NEWS_DIGEST_HOME` or `DATABASE_PATH`).
+- V1 (`main` branch in `../ai_news_digest`) and V2 (`develop/v2` branch in `../ai_news_digest_v2`) run in separate Git worktrees with separate `.env`, `data/`, and `logs/` directories.
 
-Create a `.env` file and configure the local model:
-
-```env
-LLM_PROVIDER=ollama
-LLM_MODEL=qwen3:4b
-LLM_BASE_URL=http://localhost:11434
-
-TELEGRAM_ENABLED=false
-TELEGRAM_BOT_TOKEN=
-TELEGRAM_CHAT_ID=
-TELEGRAM_MIN_SCORE=0.6
-TELEGRAM_LIMIT=5
-```
-
-Do not commit `.env` or API keys to GitHub.
-
-## Run the Monitor
-
-Start the continuous monitor:
+## Running Tests
 
 ```bash
-.venv/bin/python monitor.py
+.venv/bin/python -m pytest -q
 ```
 
-The project can also run as a background macOS service using launchd.
-
-## Dashboard
-
-Start the dashboard:
-
-```bash
-.venv/bin/python -m uvicorn web.app:app --host 127.0.0.1 --port 5000
-```
-
-Open:
-
-```text
-http://127.0.0.1:5000
-```
-
-## Telegram
-
-Telegram notifications are optional.
-
-Set:
-
-```env
-TELEGRAM_ENABLED=true
-TELEGRAM_BOT_TOKEN=your_bot_token
-TELEGRAM_CHAT_ID=your_chat_id
-```
-
-The bot sends articles that pass the configured importance threshold.
-
-## Database
-
-The project uses SQLite.
-
-Database:
-
-```text
-data/news_digest.db
-```
-
-No separate database server is required.
-
-## Tests
-
-Run the test suite with:
-
-```bash
-.venv/bin/python -m pytest
-```
-
-## Current Limitations
-
-- Designed to run locally on macOS.
-- Ollama must be installed separately.
-- Qwen 3 4B must be downloaded separately.
-- The Mac needs to be running for continuous monitoring.
-- News coverage depends on the configured sources.
-- Some sources provide limited article content, so enrichment may not always be possible.
-- Local AI analysis can sometimes be incomplete or incorrect.
-- Telegram requires a configured bot and chat.
-- There is currently no cloud LLM fallback.
-
-## Project Status
-
-The core pipeline is working end-to-end:
-
-- Automatic source polling
-- Article ingestion
-- Deduplication
-- Web enrichment
-- Local Qwen analysis
-- Importance scoring
-- SQLite pipeline state
-- Continuous background monitoring
-- Web dashboard
-- Telegram notification support
+All 261 unit and integration tests run offline using temporary SQLite databases and `MockLLMProvider`.
