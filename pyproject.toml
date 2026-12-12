@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keeping-up-with-ai"
+version = "2.0.0.dev0"
+description = "Event-centric AI news intelligence monitor, analyzer, and digest system."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "python-dotenv>=1.0.0",
+    "feedparser>=6.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "httpx>=0.27.0",
+    "beautifulsoup4>=4.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+eval = [
+    "scikit-learn>=1.5.0",
+    "numpy>=1.26.0",
+]
+
+[project.scripts]
+ai-news-digest = "keeping_up_with_ai.cli:main"
+ai-news-monitor = "keeping_up_with_ai.pipeline.monitor:main"
+ai-news-web = "keeping_up_with_ai.web.app:run_server"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+keeping_up_with_ai = [
+    "web/templates/*.html",
+    "web/static/*",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]

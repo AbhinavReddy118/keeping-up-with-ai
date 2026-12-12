@@ -1,6 +1,7 @@
 # Environment variables and secrets
 .env
 .env.*
+!.env.example
 .env.local
 *.env
 *.pem
@@ -8,10 +9,15 @@
 *.cert
 *.crt
 
-# Python
+# Python & Packaging
 __pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
+dist/
+build/
+.eggs/
+.pytest_cache/
 
 # Virtual environment
 .venv/
@@ -32,6 +38,14 @@ data/*.sqlite*
 logs/
 *.log
 data/*.log
+
+# Downloaded model weights & temporary benchmark outputs
+models/
+*.gguf
+*.safetensors
+*.bin
+*.onnx
+tmp/
 
 # macOS
 .DS_Store
