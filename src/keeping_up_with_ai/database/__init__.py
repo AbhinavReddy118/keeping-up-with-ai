@@ -1,6 +1,7 @@
 """Database connection, storage, and retention utilities."""
 
-from keeping_up_with_ai.database.connection import get_connection, init_db
+from keeping_up_with_ai.database.connection import db_session, get_connection, init_db
+from keeping_up_with_ai.database.migrations import apply_migrations, verify_database_integrity
 from keeping_up_with_ai.database.retention import ARCHIVE_PATH, archive_stats, prune_articles
 from keeping_up_with_ai.database.storage import (
     get_all_articles,
