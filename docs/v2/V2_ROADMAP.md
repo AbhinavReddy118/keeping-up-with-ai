@@ -1,10 +1,8 @@
 # Keeping Up With AI V2 — Implementation & Learning Roadmap
 
-## Phase 1: Architecture Restructuring & Reliability
-- **Objectives:** Unify `monitor.py` and `orchestration.py` into one pipeline engine; enable SQLite `WAL` + `foreign_keys=ON` + `busy_timeout`; fix `retention.py` FK cleanup and orphan row; fix `get_llm_provider()` env precedence; fix `test_pipeline.py` (relative dates), `test_evaluation_labeling.py` (fixture DB), and `test_arxiv_selection.py` (mock network).
-- **Files Affected:** `database.py`, `retention.py`, `monitor.py`, `orchestration.py`, `llm/batch.py`, `llm/provider.py`, `tests/test_*.py`.
-- **Acceptance Criteria:** `261/261` tests pass offline in `< 15s`; `PRAGMA foreign_key_check` returns 0 rows; unified pipeline runs retention + enrichment + arXiv gating.
-- **Effort:** ~3–5 days | **Concepts to Learn:** SQLite WAL/FKs, idempotent state machines, `pytest` monkeypatching & fixtures.
+## Phase 1: Architecture Restructuring & Reliability — COMPLETED (Phases 1A & 1B)
+- **Phase 1A:** Migrated to modular `src/keeping_up_with_ai/` layout, `pyproject.toml`, and deterministic `261/261` test baseline (`PHASE_1_RESTRUCTURING_REPORT.md`).
+- **Phase 1B:** Centralized SQLite (`WAL`, `foreign_keys=ON`, `busy_timeout`), versioned migrations + orphan archival, recoverable FK-safe retention, unified `pipeline/engine.py`, persistent `article_pipeline_state` job queue + background `AnalysisWorker`, explicit `DELIVERY_*` states, and `269/269` passing tests (`PHASE_1B_RELIABILITY_REPORT.md`).
 
 ## Phase 2: Intelligent Ingestion & Persistent Deduplication
 - **Objectives:** Move sources + tiers to `config/sources.yaml`; add `normalized_url` and `content_fingerprint` indexed columns to `articles`; check recent DB rows (7–14 days) before inserting; expand safe RSS/Atom sources; precompile `arxiv_selector.py` regexes.
