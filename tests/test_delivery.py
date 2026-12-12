@@ -34,6 +34,8 @@ def test_telegram_config_from_env_defaults(monkeypatch):
     monkeypatch.delenv("TELEGRAM_ENABLED", raising=False)
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    monkeypatch.delenv("TELEGRAM_MIN_SCORE", raising=False)
+    monkeypatch.delenv("TELEGRAM_LIMIT", raising=False)
     config = TelegramConfig.from_env()
     assert config.enabled is False
     assert config.bot_token == ""

@@ -35,11 +35,13 @@ def test_multiple_enabled_sources_processed(db_conn):
         {"name": "Source Beta", "url": "https://example.com/beta.xml", "type": "rss", "enabled": True},
     ]
 
+    recent_1 = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT10:00:00Z")
+    recent_2 = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT11:00:00Z")
     mock_entries_alpha = [
-        {"title": "Alpha 1", "link": "https://example.com/a1", "summary": "Sum A1", "published_at": "2026-09-07T10:00:00Z"},
+        {"title": "Alpha 1", "link": "https://example.com/a1", "summary": "Sum A1", "published_at": recent_1},
     ]
     mock_entries_beta = [
-        {"title": "Beta 1", "link": "https://example.com/b1", "summary": "Sum B1", "published_at": "2026-09-07T11:00:00Z"},
+        {"title": "Beta 1", "link": "https://example.com/b1", "summary": "Sum B1", "published_at": recent_2},
     ]
 
     with patch("ingestion.pipeline.fetch_rss_feed") as mock_fetch:
@@ -61,8 +63,9 @@ def test_disabled_sources_skipped(db_conn):
         {"name": "Disabled Source", "url": "https://example.com/disabled.xml", "type": "rss", "enabled": False},
     ]
 
+    recent = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT10:00:00Z")
     mock_entries = [
-        {"title": "Active 1", "link": "https://example.com/act1", "summary": "Sum", "published_at": "2026-09-07T10:00:00Z"},
+        {"title": "Active 1", "link": "https://example.com/act1", "summary": "Sum", "published_at": recent},
     ]
 
     with patch("ingestion.pipeline.fetch_rss_feed") as mock_fetch:
@@ -96,8 +99,9 @@ def test_source_failure_does_not_stop_remaining_sources(db_conn):
         {"name": "Working Source", "url": "https://example.com/work.xml", "type": "rss", "enabled": True},
     ]
 
+    recent = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT12:00:00Z")
     mock_working_entries = [
-        {"title": "Work 1", "link": "https://example.com/w1", "summary": "Working", "published_at": "2026-09-07T12:00:00Z"},
+        {"title": "Work 1", "link": "https://example.com/w1", "summary": "Working", "published_at": recent},
     ]
 
     with patch("ingestion.pipeline.fetch_rss_feed") as mock_fetch:
@@ -199,9 +203,10 @@ def test_duplicate_heavy_feed_remains_healthy(db_conn):
         {"name": "Repeat Source", "url": "https://example.com/repeat.xml", "type": "rss", "enabled": True},
     ]
 
+    recent = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT10:00:00Z")
     mock_entries = [
-        {"title": "Article A", "link": "https://example.com/same-link", "published_at": "2026-09-07T10:00:00Z"},
-        {"title": "Article A Duplicate", "link": "https://example.com/same-link", "published_at": "2026-09-07T10:00:00Z"},
+        {"title": "Article A", "link": "https://example.com/same-link", "published_at": recent},
+        {"title": "Article A Duplicate", "link": "https://example.com/same-link", "published_at": recent},
     ]
 
     with patch("ingestion.pipeline.fetch_rss_feed", return_value=mock_entries):

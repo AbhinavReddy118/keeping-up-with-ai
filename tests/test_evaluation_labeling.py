@@ -22,10 +22,53 @@ from evaluation.labeler import (
 )
 
 
-def test_sampling_determinism():
+@pytest.fixture
+def sampled_db(tmp_path):
+    """Create an isolated temporary SQLite database seeded across all 10 sampling strata."""
+    from database import get_connection, init_db
+
+    db_path = str(tmp_path / "test_sampling.db")
+    init_db(db_path)
+
+    strata_seeds = [
+        ("OpenAI News", "2022-06-01T00:00:00Z", 20),
+        ("OpenAI News", "2026-06-01T00:00:00Z", 35),
+        ("Hugging Face Blog", "2022-06-01T00:00:00Z", 18),
+        ("Hugging Face Blog", "2026-06-01T00:00:00Z", 30),
+        ("Google DeepMind Blog", "2025-06-01T00:00:00Z", 12),
+        ("Google DeepMind Blog", "2026-06-01T00:00:00Z", 25),
+        ("arXiv CS.AI Papers", "2026-09-22T00:00:00Z", 35),
+        ("Hacker News AI", "2026-09-22T00:00:00Z", 15),
+        ("MIT Tech Review AI", "2026-09-21T00:00:00Z", 10),
+        ("Microsoft Research", "2026-09-21T00:00:00Z", 10),
+    ]
+
+    with get_connection(db_path) as conn:
+        idx = 1
+        for source, pub_date, count in strata_seeds:
+            for _ in range(count):
+                conn.execute(
+                    """
+                    INSERT INTO articles (title, link, summary, source, published_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        f"Sample {source} Article {idx}",
+                        f"https://example.com/{idx}",
+                        f"Summary for article {idx}",
+                        source,
+                        pub_date,
+                    ),
+                )
+                idx += 1
+        conn.commit()
+    return db_path
+
+
+def test_sampling_determinism(sampled_db):
     """Verify that sampling with the same seed produces identical article lists."""
-    ds1 = sample_evaluation_dataset(seed=DEFAULT_SAMPLING_SEED)
-    ds2 = sample_evaluation_dataset(seed=DEFAULT_SAMPLING_SEED)
+    ds1 = sample_evaluation_dataset(db_path=sampled_db, seed=DEFAULT_SAMPLING_SEED)
+    ds2 = sample_evaluation_dataset(db_path=sampled_db, seed=DEFAULT_SAMPLING_SEED)
 
     assert len(ds1) == len(ds2) == 150
     ids1 = [r["article_id"] for r in ds1]
@@ -33,9 +76,9 @@ def test_sampling_determinism():
     assert ids1 == ids2
 
 
-def test_sampling_schema_integrity():
+def test_sampling_schema_integrity(sampled_db):
     """Verify that all sampled records conform to the unpopulated human labeling schema."""
-    dataset = sample_evaluation_dataset(seed=DEFAULT_SAMPLING_SEED)
+    dataset = sample_evaluation_dataset(db_path=sampled_db, seed=DEFAULT_SAMPLING_SEED)
     assert len(dataset) == 150
 
     sources = set()

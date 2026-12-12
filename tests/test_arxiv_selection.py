@@ -298,7 +298,14 @@ def test_daily_budget_enforced(temp_db):
 # 10. Budget persists across multiple monitor cycles
 # ------------------------------------------------------------------------------
 def test_budget_persists_across_multiple_monitor_cycles(temp_db):
-    monitor = ContinuousMonitor(db_path=temp_db, arxiv_daily_budget=5)
+    from unittest.mock import patch
+    from llm.provider import MockLLMProvider
+
+    monitor = ContinuousMonitor(
+        db_path=temp_db,
+        arxiv_daily_budget=5,
+        provider=MockLLMProvider(),
+    )
 
     with get_connection(temp_db) as conn:
         for i in range(1, 15):
@@ -312,13 +319,14 @@ def test_budget_persists_across_multiple_monitor_cycles(temp_db):
             conn.execute("INSERT INTO article_pipeline_state (article_id, stage) VALUES (?, 'STORED')", (i,))
         conn.commit()
 
-    # Cycle 1: Promotes 5
-    res1 = monitor.step(force_poll=False)
-    assert res1["promoted"] == 5
+    with patch.object(monitor, "poll_due_sources", return_value=0):
+        # Cycle 1: Promotes 5
+        res1 = monitor.step(force_poll=False)
+        assert res1["promoted"] == 5
 
-    # Cycle 2: Same day, budget exhausted -> 0 promoted
-    res2 = monitor.step(force_poll=False)
-    assert res2["promoted"] == 0
+        # Cycle 2: Same day, budget exhausted -> 0 promoted
+        res2 = monitor.step(force_poll=False)
+        assert res2["promoted"] == 0
 
     # Total promoted today in DB log is exactly 5
     with get_connection(temp_db) as conn:
