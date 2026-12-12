@@ -440,12 +440,12 @@ def test_targeted_delivery_score_below_min_score_skipped(delivery_test_db):
     assert result["delivered"] is False
     assert mock_send.call_count == 0
 
-    # Pipeline state updated to NOTIFIED
+    # Pipeline state updated to DELIVERY_SKIPPED
     from keeping_up_with_ai.database.connection import get_connection
     with get_connection(delivery_test_db) as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT stage FROM article_pipeline_state WHERE article_id = ?", (art_id,))
-        assert cursor.fetchone()["stage"] == "NOTIFIED"
+        assert cursor.fetchone()["stage"] == "DELIVERY_SKIPPED"
         cursor.execute("SELECT status FROM article_deliveries WHERE article_id = ?", (art_id,))
         assert cursor.fetchone()["status"] == "skipped"
 

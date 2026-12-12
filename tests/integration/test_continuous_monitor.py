@@ -175,7 +175,7 @@ def test_pending_processing_enrichment_and_llm(temp_db, mock_provider):
         )
         conn.commit()
 
-    with patch("keeping_up_with_ai.pipeline.monitor.enrich_article", return_value={"enrichment_status": "enriched", "content": "Extracted text."}):
+    with patch("keeping_up_with_ai.pipeline.worker.enrich_article", return_value={"enrichment_status": "enriched", "content": "Extracted text."}):
         completed = monitor.process_pending_articles()
 
     assert completed == 1
@@ -219,7 +219,7 @@ def test_failed_enrichment_graceful_fallback(temp_db, mock_provider):
         "enrichment_error": "HTTP 404 Not Found",
         "content": None,
     }
-    with patch("keeping_up_with_ai.pipeline.monitor.enrich_article", return_value=failed_enrichment):
+    with patch("keeping_up_with_ai.pipeline.worker.enrich_article", return_value=failed_enrichment):
         completed = monitor.process_pending_articles()
 
     assert completed == 1
@@ -258,7 +258,7 @@ def test_failed_qwen_analysis_isolation(temp_db):
         c = conn.cursor()
         c.execute("SELECT stage, analysis_attempts, last_error FROM article_pipeline_state WHERE article_id = ?", (art_id,))
         row = c.fetchone()
-        assert row["stage"] == "ANALYSIS_PENDING"
+        assert row["stage"] == "RETRY_WAIT"
         assert row["analysis_attempts"] >= 1
         assert "LLMProviderUnavailableError" in str(row["last_error"])
 
@@ -328,7 +328,7 @@ def test_notification_deduplication(temp_db, monkeypatch):
         )
         conn.commit()
 
-    with patch("keeping_up_with_ai.pipeline.monitor.send_telegram_message", return_value={"ok": True}) as mock_send:
+    with patch("keeping_up_with_ai.delivery.telegram.send_telegram_message", return_value={"ok": True}) as mock_send:
         sent = monitor.send_notifications()
         assert sent == 1
         assert mock_send.call_count == 1
@@ -362,8 +362,8 @@ def test_restart_idempotency_state(temp_db, mock_provider, monkeypatch):
     ]
 
     with patch("keeping_up_with_ai.pipeline.monitor.fetch_rss_feed_conditional", return_value=(mock_entries, "e1", "m1", False)):
-        with patch("keeping_up_with_ai.pipeline.monitor.enrich_article", return_value={"enrichment_status": "enriched", "content": "Full content."}):
-            with patch("keeping_up_with_ai.pipeline.monitor.send_telegram_message", return_value={"ok": True}) as mock_send:
+        with patch("keeping_up_with_ai.pipeline.worker.enrich_article", return_value={"enrichment_status": "enriched", "content": "Full content."}):
+            with patch("keeping_up_with_ai.delivery.telegram.send_telegram_message", return_value={"ok": True}) as mock_send:
                 step_1 = monitor_1.step(force_poll=True)
                 assert step_1["inserted"] == 1
                 assert step_1["analyzed"] == 1
@@ -374,7 +374,7 @@ def test_restart_idempotency_state(temp_db, mock_provider, monkeypatch):
     monitor_2 = ContinuousMonitor(db_path=temp_db, provider=mock_provider)
 
     with patch("keeping_up_with_ai.pipeline.monitor.fetch_rss_feed_conditional", return_value=(mock_entries, "e1", "m1", False)):
-        with patch("keeping_up_with_ai.pipeline.monitor.send_telegram_message", return_value={"ok": True}) as mock_send_2:
+        with patch("keeping_up_with_ai.delivery.telegram.send_telegram_message", return_value={"ok": True}) as mock_send_2:
             step_2 = monitor_2.step(force_poll=True)
             # 0 new inserted, 0 analyzed, 0 notified
             assert step_2["inserted"] == 0
@@ -465,8 +465,8 @@ def test_laya_shadow_mode_non_blocking(temp_db, mock_provider, monkeypatch):
         conn.commit()
 
     # Even if Laya throws or fails internally, pipeline proceeds to Qwen
-    with patch("keeping_up_with_ai.pipeline.monitor.run_laya_shadow_triage", return_value={"status": "completed", "prediction": "MUST_KNOW"}):
-        with patch("keeping_up_with_ai.pipeline.monitor.enrich_article", return_value={"enrichment_status": "enriched", "content": "Text"}):
+    with patch("keeping_up_with_ai.pipeline.worker.run_laya_shadow_triage", return_value={"status": "completed", "prediction": "MUST_KNOW"}):
+        with patch("keeping_up_with_ai.pipeline.worker.enrich_article", return_value={"enrichment_status": "enriched", "content": "Text"}):
             completed = monitor.process_pending_articles()
 
     assert completed == 1
@@ -587,7 +587,7 @@ def test_complete_notification_state_machine(temp_db, monkeypatch):
         sent_payloads.append(text)
         return {"ok": True, "result": {"message_id": 100}}
 
-    with patch("keeping_up_with_ai.pipeline.monitor.send_telegram_message", side_effect=mock_send):
+    with patch("keeping_up_with_ai.delivery.telegram.send_telegram_message", side_effect=mock_send):
         sent_pass_1 = monitor.send_notifications()
 
     # Pass 1 assertions
@@ -621,10 +621,10 @@ def test_complete_notification_state_machine(temp_db, monkeypatch):
         c.execute("SELECT stage FROM article_pipeline_state WHERE article_id = 104")
         assert c.fetchone()["stage"] == "ENRICHED"
 
-        # Article 105: failed, stage remains ANALYZED, attempts incremented
+        # Article 105: failed, stage set to DELIVERY_FAILED, attempts incremented
         c.execute("SELECT stage, notification_attempts, last_error FROM article_pipeline_state WHERE article_id = 105")
         p105 = c.fetchone()
-        assert p105["stage"] == "ANALYZED"
+        assert p105["stage"] == "DELIVERY_FAILED"
         assert p105["notification_attempts"] == 1
         assert "Simulated Telegram 504 timeout" in p105["last_error"]
         c.execute("SELECT status FROM article_deliveries WHERE article_id = 105")
@@ -636,7 +636,7 @@ def test_complete_notification_state_machine(temp_db, monkeypatch):
         retry_payloads.append(text)
         return {"ok": True, "result": {"message_id": 101}}
 
-    with patch("keeping_up_with_ai.pipeline.monitor.send_telegram_message", side_effect=mock_retry_send):
+    with patch("keeping_up_with_ai.delivery.telegram.send_telegram_message", side_effect=mock_retry_send):
         sent_pass_2 = monitor.send_notifications()
 
     assert sent_pass_2 == 1
@@ -651,7 +651,7 @@ def test_complete_notification_state_machine(temp_db, monkeypatch):
         assert c.fetchone()["status"] == "sent"
 
     # Pass 3: All eligible articles notified, 0 deliveries
-    with patch("keeping_up_with_ai.pipeline.monitor.send_telegram_message", side_effect=mock_retry_send):
+    with patch("keeping_up_with_ai.delivery.telegram.send_telegram_message", side_effect=mock_retry_send):
         sent_pass_3 = monitor.send_notifications()
 
     assert sent_pass_3 == 0
@@ -876,8 +876,8 @@ def test_one_controlled_cycle_contract(temp_db, mock_provider, monkeypatch):
         return original_process_single(article, conn=conn)
 
     with patch("keeping_up_with_ai.pipeline.monitor.fetch_rss_feed_conditional", return_value=(mock_new_entry, "e_new", "m_new", False)), \
-         patch("keeping_up_with_ai.pipeline.monitor.enrich_article", return_value={"enrichment_status": "enriched", "content": "Enriched content."}), \
-         patch("keeping_up_with_ai.pipeline.monitor.send_telegram_message") as mock_telegram_send, \
+         patch("keeping_up_with_ai.pipeline.worker.enrich_article", return_value={"enrichment_status": "enriched", "content": "Enriched content."}), \
+         patch("keeping_up_with_ai.delivery.telegram.send_telegram_message") as mock_telegram_send, \
          patch.object(monitor.batch_processor, "process_single_article", side_effect=custom_process_single):
 
         cycle_result = monitor.step(force_poll=True)
@@ -901,11 +901,11 @@ def test_one_controlled_cycle_contract(temp_db, mock_provider, monkeypatch):
         assert new_row is not None
         new_aid = new_row["id"]
         c.execute("SELECT stage FROM article_pipeline_state WHERE article_id = ?", (new_aid,))
-        assert c.fetchone()["stage"] == "NOTIFIED"
+        assert c.fetchone()["stage"] == "DELIVERY_DISABLED"
         c.execute("SELECT status FROM article_deliveries WHERE article_id = ?", (new_aid,))
         deliv = c.fetchone()
         assert deliv is not None
-        assert deliv["status"] == "skipped"
+        assert deliv["status"] == "disabled"
 
         # 3. Historical unstaged article (101) was NEVER given a pipeline state and never analyzed
         c.execute("SELECT stage FROM article_pipeline_state WHERE article_id = 101")
@@ -938,7 +938,7 @@ def test_one_controlled_cycle_contract(temp_db, mock_provider, monkeypatch):
         # 9. One article failure did not destroy the cycle: article 105 is now in ANALYSIS_PENDING
         c.execute("SELECT stage, analysis_attempts, last_error FROM article_pipeline_state WHERE article_id = 105")
         p105 = c.fetchone()
-        assert p105["stage"] == "ANALYSIS_PENDING"
+        assert p105["stage"] == "FAILED"
         assert p105["analysis_attempts"] == 1
         assert "Simulated model error" in p105["last_error"]
 
@@ -962,7 +962,7 @@ def test_monitor_cli_once_flag_execution(temp_db, mock_provider, monkeypatch):
     ]
 
     with patch("keeping_up_with_ai.pipeline.monitor.fetch_rss_feed_conditional", return_value=(mock_entries, "e", "m", False)), \
-         patch("keeping_up_with_ai.pipeline.monitor.enrich_article", return_value={"enrichment_status": "not_needed"}), \
+         patch("keeping_up_with_ai.pipeline.worker.enrich_article", return_value={"enrichment_status": "not_needed"}), \
          patch("keeping_up_with_ai.pipeline.monitor.BatchProcessor") as mock_bp_cls:
 
         mock_bp_instance = MagicMock()
