@@ -70,6 +70,8 @@ class AnalysisResult:
     prompt_version: str = ANALYSIS_PROMPT_VERSION
     raw_response: Optional[str] = None
     diagnostics: list[str] = field(default_factory=list)
+    usage: Optional[dict[str, int]] = None
+    latency_ms: Optional[float] = None
 
     def __post_init__(self):
         # 1. Validate relevance_score

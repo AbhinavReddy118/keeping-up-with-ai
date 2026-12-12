@@ -492,6 +492,9 @@ def get_llm_provider(
     from keeping_up_with_ai.config import LLM_PROVIDER, LLM_MODEL, LLM_API_KEY, LLM_BASE_URL
 
     active_provider = os.getenv("LLM_PROVIDER", LLM_PROVIDER)
+    env_model = os.getenv("LLM_MODEL", LLM_MODEL)
+    env_base_url = os.getenv("LLM_BASE_URL", LLM_BASE_URL)
+    env_api_key = os.getenv("LLM_API_KEY", LLM_API_KEY)
     selected = (provider_name or active_provider or "mock").strip().lower()
 
     if selected == "mock":
@@ -500,15 +503,15 @@ def get_llm_provider(
     if selected == "ollama":
         if model is not None:
             resolved_model = model.strip()
-        elif LLM_PROVIDER == "ollama" and LLM_MODEL:
-            resolved_model = LLM_MODEL.strip()
+        elif active_provider.strip().lower() == "ollama" and env_model:
+            resolved_model = env_model.strip()
         else:
             resolved_model = "qwen3:4b"
 
         if base_url is not None:
             resolved_base = base_url.strip()
-        elif LLM_PROVIDER == "ollama" and LLM_BASE_URL:
-            resolved_base = LLM_BASE_URL.strip()
+        elif active_provider.strip().lower() == "ollama" and env_base_url:
+            resolved_base = env_base_url.strip()
         else:
             resolved_base = "http://localhost:11434"
 
@@ -523,7 +526,7 @@ def get_llm_provider(
         )
 
     if selected in {"openai", "openrouter", "openai_compatible"}:
-        resolved_key = (api_key if api_key is not None else LLM_API_KEY or "").strip()
+        resolved_key = (api_key if api_key is not None else env_api_key or "").strip()
         if not resolved_key:
             raise LLMConfigurationError(
                 f"LLM_API_KEY is required for provider '{selected}'. "
@@ -534,29 +537,29 @@ def get_llm_provider(
         if selected == "openrouter":
             if base_url is not None:
                 resolved_base = base_url.strip()
-            elif LLM_PROVIDER == "openrouter" and LLM_BASE_URL:
-                resolved_base = LLM_BASE_URL.strip()
+            elif active_provider.strip().lower() == "openrouter" and env_base_url:
+                resolved_base = env_base_url.strip()
             else:
                 resolved_base = "https://openrouter.ai/api/v1"
 
             if model is not None:
                 resolved_model = model.strip()
-            elif LLM_PROVIDER == "openrouter" and LLM_MODEL:
-                resolved_model = LLM_MODEL.strip()
+            elif active_provider.strip().lower() == "openrouter" and env_model:
+                resolved_model = env_model.strip()
             else:
                 resolved_model = "openai/gpt-4o-mini"
         else:
             if base_url is not None:
                 resolved_base = base_url.strip()
-            elif (LLM_PROVIDER in {"openai", "openai_compatible"}) and LLM_BASE_URL:
-                resolved_base = LLM_BASE_URL.strip()
+            elif active_provider.strip().lower() in {"openai", "openai_compatible"} and env_base_url:
+                resolved_base = env_base_url.strip()
             else:
                 resolved_base = "https://api.openai.com/v1"
 
             if model is not None:
                 resolved_model = model.strip()
-            elif (LLM_PROVIDER in {"openai", "openai_compatible"}) and LLM_MODEL:
-                resolved_model = LLM_MODEL.strip()
+            elif active_provider.strip().lower() in {"openai", "openai_compatible"} and env_model:
+                resolved_model = env_model.strip()
             else:
                 resolved_model = "gpt-4o-mini"
 

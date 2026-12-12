@@ -451,6 +451,7 @@ class BatchProcessor:
             "retries": retries_used,
             "relevance_score": None,
             "error": f"{last_error.__class__.__name__}: {last_error}",
+            "exception": actual_error,
         }
 
     def run(self, limit: Optional[int] = None) -> BatchReport:

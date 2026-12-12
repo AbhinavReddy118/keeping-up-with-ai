@@ -15,6 +15,10 @@ class TelegramDeliveryError(RuntimeError):
     """Raised when a Telegram delivery request cannot be completed."""
 
 
+class TelegramDeliveryUncertainError(TelegramDeliveryError):
+    """Raised when a Telegram request times out after potentially reaching the server."""
+
+
 @dataclass(frozen=True)
 class TelegramConfig:
     bot_token: str
@@ -108,7 +112,15 @@ def send_telegram_message(
         raise TelegramDeliveryError(
             f"Telegram returned HTTP {exc.code}: {exc.reason}"
         ) from None
-    except (urllib.error.URLError, TimeoutError) as exc:
+    except TimeoutError:
+        raise TelegramDeliveryUncertainError(
+            "Telegram delivery outcome uncertain: request timed out"
+        ) from None
+    except urllib.error.URLError as exc:
+        if isinstance(getattr(exc, "reason", None), TimeoutError) or "timed out" in str(exc).lower():
+            raise TelegramDeliveryUncertainError(
+                "Telegram delivery outcome uncertain: socket timed out"
+            ) from None
         raise TelegramDeliveryError(
             f"Telegram delivery failed: {type(exc).__name__}"
         ) from None
@@ -167,6 +179,7 @@ def record_article_delivery(
     channel: str = "telegram",
     score: float | None = None,
     status: str = "sent",
+    error_message: str | None = None,
     conn=None,
     db_path=None,
 ) -> None:
@@ -185,14 +198,16 @@ def record_article_delivery(
         cursor = conn.cursor()
         cursor.execute(
             """
-            INSERT INTO article_deliveries (article_id, channel, score, status, sent_at)
-            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            INSERT INTO article_deliveries (article_id, channel, score, status, error_message, sent_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
             ON CONFLICT(article_id) DO UPDATE SET
                 status = excluded.status,
                 score = excluded.score,
-                sent_at = CURRENT_TIMESTAMP
+                error_message = excluded.error_message,
+                sent_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
             """,
-            (article_id, channel, score, status),
+            (article_id, channel, score, status, error_message),
         )
         conn.commit()
     except Exception:
@@ -368,9 +383,9 @@ def send_notification_for_article(
 
         data = dict(row)
 
-        # 2. Verify pipeline stage == 'ANALYZED'
+        # 2. Verify pipeline stage is eligible for delivery ('ANALYZED' or retryable 'DELIVERY_FAILED')
         current_stage = data.get("stage")
-        if current_stage != "ANALYZED":
+        if current_stage not in {"ANALYZED", "DELIVERY_FAILED"}:
             return {
                 "ok": False,
                 "status": "rejected",
@@ -394,6 +409,11 @@ def send_notification_for_article(
 
         # 4. Verify not already successfully delivered
         if is_article_delivered(article_id, channel="telegram", conn=conn, db_path=db_path):
+            cursor.execute(
+                "UPDATE article_pipeline_state SET stage = 'NOTIFIED', updated_at = CURRENT_TIMESTAMP WHERE article_id = ?",
+                (article_id,),
+            )
+            conn.commit()
             return {
                 "ok": False,
                 "status": "rejected",
@@ -422,14 +442,15 @@ def send_notification_for_article(
             reason = "Telegram disabled" if not config.enabled else "Telegram credentials missing"
             if mark_skipped_if_disabled:
                 cursor.execute(
-                    "UPDATE article_pipeline_state SET stage = 'NOTIFIED', updated_at = CURRENT_TIMESTAMP WHERE article_id = ?",
+                    "UPDATE article_pipeline_state SET stage = 'DELIVERY_DISABLED', updated_at = CURRENT_TIMESTAMP WHERE article_id = ?",
                     (article_id,),
                 )
                 record_article_delivery(
                     article_id,
                     channel="telegram",
                     score=final_score,
-                    status="skipped",
+                    status="disabled",
+                    error_message=reason,
                     conn=conn,
                     db_path=db_path,
                 )
@@ -452,7 +473,7 @@ def send_notification_for_article(
                 config.min_score,
             )
             cursor.execute(
-                "UPDATE article_pipeline_state SET stage = 'NOTIFIED', updated_at = CURRENT_TIMESTAMP WHERE article_id = ?",
+                "UPDATE article_pipeline_state SET stage = 'DELIVERY_SKIPPED', updated_at = CURRENT_TIMESTAMP WHERE article_id = ?",
                 (article_id,),
             )
             record_article_delivery(
@@ -460,6 +481,7 @@ def send_notification_for_article(
                 channel="telegram",
                 score=final_score,
                 status="skipped",
+                error_message=f"Score {final_score:.3f} below min_score {config.min_score:.2f}",
                 conn=conn,
                 db_path=db_path,
             )
@@ -483,7 +505,7 @@ def send_notification_for_article(
             send_telegram_message(config.bot_token, config.chat_id, message)
             logger.info("[ARTICLE %d] notification sent", article_id)
             cursor.execute(
-                "UPDATE article_pipeline_state SET stage = 'NOTIFIED', updated_at = CURRENT_TIMESTAMP WHERE article_id = ?",
+                "UPDATE article_pipeline_state SET stage = 'NOTIFIED', last_error = NULL, error_type = NULL, updated_at = CURRENT_TIMESTAMP WHERE article_id = ?",
                 (article_id,),
             )
             record_article_delivery(
@@ -502,23 +524,58 @@ def send_notification_for_article(
                 "score": final_score,
                 "delivered": True,
             }
+        except TelegramDeliveryUncertainError as unc_err:
+            logger.error("[TELEGRAM] uncertain outcome for article %d: %s", article_id, str(unc_err))
+            cursor.execute(
+                """
+                UPDATE article_pipeline_state SET
+                    stage = 'DELIVERY_UNCERTAIN',
+                    notification_attempts = notification_attempts + 1,
+                    last_error = ?,
+                    error_type = 'TelegramDeliveryUncertainError',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE article_id = ?
+                """,
+                (str(unc_err), article_id),
+            )
+            record_article_delivery(
+                article_id,
+                channel="telegram",
+                score=final_score,
+                status="uncertain",
+                error_message=str(unc_err),
+                conn=conn,
+                db_path=db_path,
+            )
+            conn.commit()
+            return {
+                "ok": False,
+                "status": "uncertain",
+                "error": str(unc_err),
+                "article_id": article_id,
+                "score": final_score,
+                "delivered": False,
+            }
         except TelegramDeliveryError as tele_err:
             logger.error("[TELEGRAM] failed for article %d: %s", article_id, str(tele_err))
             cursor.execute(
                 """
                 UPDATE article_pipeline_state SET
+                    stage = 'DELIVERY_FAILED',
                     notification_attempts = notification_attempts + 1,
                     last_error = ?,
+                    error_type = ?,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE article_id = ?
                 """,
-                (str(tele_err), article_id),
+                (str(tele_err), tele_err.__class__.__name__, article_id),
             )
             record_article_delivery(
                 article_id,
                 channel="telegram",
                 score=final_score,
                 status="failed",
+                error_message=str(tele_err),
                 conn=conn,
                 db_path=db_path,
             )
