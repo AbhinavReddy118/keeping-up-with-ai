@@ -259,7 +259,28 @@ def prune_articles(db_path=None, archive_path=None, days: int | None = None) -> 
                         (eid,),
                     )
 
+            # Track affected events before removing event_articles membership
+            member_events = [
+                r["event_id"]
+                for r in main.execute(
+                    "SELECT event_id FROM event_articles WHERE article_id = ?",
+                    (aid,),
+                ).fetchall()
+            ]
             main.execute("DELETE FROM event_articles WHERE article_id = ?", (aid,))
+            for eid in member_events:
+                main.execute(
+                    """
+                    UPDATE events
+                    SET article_count = MAX(0, (SELECT COUNT(*) FROM event_articles WHERE event_id = ?)),
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                    """,
+                    (eid, eid),
+                )
+            main.execute("DELETE FROM user_feedback WHERE article_id = ?", (aid,))
+            main.execute("DELETE FROM inference_decisions WHERE article_id = ?", (aid,))
+            main.execute("DELETE FROM article_relevance WHERE article_id = ?", (aid,))
             main.execute("DELETE FROM article_embeddings WHERE article_id = ?", (aid,))
             main.execute("DELETE FROM arxiv_selection_log WHERE article_id = ?", (aid,))
             main.execute("DELETE FROM article_deliveries WHERE article_id = ?", (aid,))
