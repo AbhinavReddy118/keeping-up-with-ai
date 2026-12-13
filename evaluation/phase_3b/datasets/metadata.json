@@ -1,0 +1,33 @@
+{
+  "total_articles": 360,
+  "dataset_sha256": "ea84fb0127904c1d0c3099281ccc8a3ed982c9b0f697b91796043f6a998af190",
+  "splits": {
+    "train": 216,
+    "validation": 72,
+    "test": 72
+  },
+  "granular_relevance": {
+    "HIGHLY_RELEVANT": 115,
+    "RELEVANT": 135,
+    "BORDERLINE": 66,
+    "IRRELEVANT": 44
+  },
+  "binary_relevant": {
+    "1": 250,
+    "0": 110
+  },
+  "sources": {
+    "OpenAI News": 23,
+    "Hugging Face Blog": 45,
+    "GitHub AI Releases": 46,
+    "arXiv CS.AI": 45,
+    "Anthropic News": 23,
+    "Hacker News AI": 45,
+    "Microsoft Research": 23,
+    "Google DeepMind": 22,
+    "MIT Technology Review AI": 22,
+    "TechCrunch AI": 44,
+    "Generic Tech Blog": 22
+  },
+  "uncertain_review_samples": 15
+}
