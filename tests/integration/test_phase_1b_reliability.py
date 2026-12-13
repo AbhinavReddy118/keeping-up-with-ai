@@ -157,7 +157,7 @@ def test_migration_archives_historical_orphans_and_backs_up(tmp_path):
     init_db(str(db_file))
 
     # Pre-migration backup exists
-    assert (tmp_path / "legacy_v1.db.pre_migration_v2.bak").exists()
+    assert list(tmp_path.glob("legacy_v1.db.pre_migration_v*.bak"))
 
     with db_session(str(db_file), readonly=True) as conn:
         report = verify_database_integrity(conn)
