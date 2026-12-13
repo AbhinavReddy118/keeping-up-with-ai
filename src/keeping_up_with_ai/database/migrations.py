@@ -151,10 +151,113 @@ def _migration_002_orphan_audit_and_fk_repair(conn: sqlite3.Connection) -> None:
         )
 
 
+def _migration_003_ingestion_dedup_and_provenance(conn: sqlite3.Connection) -> None:
+    """Add source metadata columns, persistent dedup/quality columns, indexes, and duplicate_relations."""
+    existing_src_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(source_state)").fetchall()
+    }
+    for col_name, col_def in [
+        ("source_id", "TEXT"),
+        ("category", "TEXT DEFAULT 'other'"),
+        ("priority", "INTEGER NOT NULL DEFAULT 50"),
+        ("extraction_strategy", "TEXT DEFAULT 'rss_or_scrape'"),
+        ("timeout_seconds", "REAL NOT NULL DEFAULT 15.0"),
+        ("last_http_status", "INTEGER"),
+    ]:
+        if col_name not in existing_src_cols:
+            conn.execute(f"ALTER TABLE source_state ADD COLUMN {col_name} {col_def}")
+
+    existing_art_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(articles)").fetchall()
+    }
+    for col_name, col_def in [
+        ("canonical_url", "TEXT"),
+        ("source_entry_id", "TEXT"),
+        ("content_fingerprint", "TEXT"),
+        ("title_fingerprint", "TEXT"),
+        ("quality_status", "TEXT DEFAULT 'accepted'"),
+        ("quality_reason", "TEXT"),
+    ]:
+        if col_name not in existing_art_cols:
+            conn.execute(f"ALTER TABLE articles ADD COLUMN {col_name} {col_def}")
+
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_canonical_url ON articles(canonical_url)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_content_fp ON articles(content_fingerprint)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_title_fp ON articles(title_fingerprint)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_source_entry ON articles(source, source_entry_id)")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS duplicate_relations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            article_id INTEGER,
+            duplicate_of_article_id INTEGER NOT NULL,
+            match_type TEXT NOT NULL,
+            similarity_score REAL,
+            source TEXT,
+            candidate_link TEXT,
+            candidate_title TEXT,
+            suppressed INTEGER NOT NULL DEFAULT 1,
+            detected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(duplicate_of_article_id) REFERENCES articles(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_dup_rel_target ON duplicate_relations(duplicate_of_article_id)"
+    )
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_pipeline_queue_and_delivery_columns", _migration_001_queue_and_delivery_columns),
     (2, "002_orphan_audit_and_fk_repair", _migration_002_orphan_audit_and_fk_repair),
+    (3, "003_ingestion_dedup_and_provenance", _migration_003_ingestion_dedup_and_provenance),
 ]
+
+
+def backfill_article_fingerprints(conn: sqlite3.Connection, batch_size: int = 500) -> int:
+    """
+    Safely backfill `canonical_url`, `title_fingerprint`, and `content_fingerprint`
+    for historical rows where `canonical_url IS NULL`. Never deletes duplicates.
+    """
+    from keeping_up_with_ai.processing.canonicalization import canonicalize_url
+    from keeping_up_with_ai.processing.fingerprinting import (
+        compute_content_fingerprint,
+        compute_title_fingerprint,
+    )
+
+    updated = 0
+    while True:
+        rows = conn.execute(
+            """
+            SELECT id, title, link, summary, content
+            FROM articles
+            WHERE canonical_url IS NULL
+            LIMIT ?
+            """,
+            (batch_size,),
+        ).fetchall()
+        if not rows:
+            break
+
+        for row in rows:
+            c_url = canonicalize_url(row["link"])
+            t_fp = compute_title_fingerprint(row["title"])
+            body = row["content"] if row["content"] else row["summary"]
+            c_fp = compute_content_fingerprint(row["title"], body)
+            conn.execute(
+                """
+                UPDATE articles
+                SET canonical_url = ?,
+                    title_fingerprint = ?,
+                    content_fingerprint = ?
+                WHERE id = ?
+                """,
+                (c_url or row["link"], t_fp or None, c_fp or None, row["id"]),
+            )
+            updated += 1
+        conn.commit()
+    return updated
 
 
 def verify_database_integrity(conn: sqlite3.Connection) -> dict:

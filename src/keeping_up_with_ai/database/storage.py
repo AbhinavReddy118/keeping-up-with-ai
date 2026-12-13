@@ -6,6 +6,11 @@ Handles article persistence, retrieval, and duplicate URL handling.
 import sqlite3
 import logging
 from keeping_up_with_ai.database.connection import get_connection
+from keeping_up_with_ai.processing.canonicalization import canonicalize_url
+from keeping_up_with_ai.processing.fingerprinting import (
+    compute_content_fingerprint,
+    compute_title_fingerprint,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,18 +34,27 @@ def save_article(article: dict, conn: sqlite3.Connection = None) -> bool:
         missing = required_fields - set(article.keys()) if isinstance(article, dict) else required_fields
         raise ValueError(f"Article dictionary missing required fields: {sorted(missing)}")
 
-    query = """
-        INSERT OR IGNORE INTO articles (title, link, summary, source, published_at, raw_content)
-        VALUES (:title, :link, :summary, :source, :published_at, :raw_content)
-    """
+    c_url = article.get("canonical_url") or canonicalize_url(article["link"]) or article["link"]
+    t_fp = article.get("title_fingerprint") or compute_title_fingerprint(article["title"]) or None
+    c_fp = article.get("content_fingerprint")
+    if c_fp is None:
+        c_fp = compute_content_fingerprint(article["title"], article.get("summary")) or None
 
-    payload = {
+    base_payload = {
         "title": article["title"],
         "link": article["link"],
         "summary": article.get("summary"),
         "source": article["source"],
         "published_at": article.get("published_at"),
         "raw_content": article.get("raw_content", "{}"),
+    }
+    ext_payload = {
+        "canonical_url": c_url,
+        "source_entry_id": article.get("source_entry_id") or article.get("guid"),
+        "content_fingerprint": c_fp,
+        "title_fingerprint": t_fp,
+        "quality_status": article.get("quality_status", "accepted"),
+        "quality_reason": article.get("quality_reason"),
     }
 
     should_close = False
@@ -50,6 +64,15 @@ def save_article(article: dict, conn: sqlite3.Connection = None) -> bool:
 
     try:
         cursor = conn.cursor()
+        cols_in_db = {r[1] for r in cursor.execute("PRAGMA table_info(articles)").fetchall()}
+        payload = dict(base_payload)
+        for k, v in ext_payload.items():
+            if k in cols_in_db:
+                payload[k] = v
+
+        col_names = ", ".join(payload.keys())
+        placeholders = ", ".join(f":{k}" for k in payload.keys())
+        query = f"INSERT OR IGNORE INTO articles ({col_names}) VALUES ({placeholders})"
         cursor.execute(query, payload)
         inserted = cursor.rowcount > 0
 
@@ -62,6 +85,49 @@ def save_article(article: dict, conn: sqlite3.Connection = None) -> bool:
             logger.debug(f"Skipped duplicate article link: {article['link']}")
 
         return inserted
+    finally:
+        if should_close:
+            conn.close()
+
+
+def record_duplicate_relation(
+    *,
+    duplicate_of_article_id: int,
+    match_type: str,
+    similarity_score: float | None = None,
+    article_id: int | None = None,
+    source: str | None = None,
+    candidate_link: str | None = None,
+    candidate_title: str | None = None,
+    suppressed: bool = True,
+    conn: sqlite3.Connection = None,
+) -> None:
+    """Persist a duplicate or shadow near-duplicate relationship for auditability."""
+    should_close = False
+    if conn is None:
+        conn = get_connection()
+        should_close = True
+    try:
+        conn.execute(
+            """
+            INSERT INTO duplicate_relations (
+                article_id, duplicate_of_article_id, match_type, similarity_score,
+                source, candidate_link, candidate_title, suppressed
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                article_id,
+                duplicate_of_article_id,
+                match_type,
+                similarity_score,
+                source,
+                candidate_link,
+                candidate_title,
+                1 if suppressed else 0,
+            ),
+        )
+        if should_close:
+            conn.commit()
     finally:
         if should_close:
             conn.close()

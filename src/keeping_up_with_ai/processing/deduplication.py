@@ -13,27 +13,11 @@ import difflib
 from collections import defaultdict
 from typing import Optional
 from keeping_up_with_ai.database.connection import get_connection
+from keeping_up_with_ai.processing.canonicalization import TRACKING_PARAMS, canonicalize_url
+from keeping_up_with_ai.processing.fingerprinting import compute_content_fingerprint
 
 logger = logging.getLogger(__name__)
 
-# Common tracking parameters to strip during URL normalization
-TRACKING_PARAMS = {
-    "utm_source",
-    "utm_medium",
-    "utm_campaign",
-    "utm_term",
-    "utm_content",
-    "ref",
-    "source",
-    "fbclid",
-    "gclid",
-    "mc_cid",
-    "mc_eid",
-    "rss",
-    "feed",
-}
-
-# Common stopwords to exclude from candidate blocking index
 BLOCKING_STOPWORDS = {
     "the", "a", "an", "of", "and", "in", "to", "for", "on", "with", "at", "by", "from",
     "is", "it", "as", "that", "this", "are", "was", "be", "ai", "model", "models", "new",
@@ -41,50 +25,9 @@ BLOCKING_STOPWORDS = {
 }
 
 
-# ==============================================================================
-# STAGE 2: URL NORMALIZATION
-# ==============================================================================
-
 def normalize_url(url: str | None) -> str:
-    """
-    Safely normalize an article URL to identify structural variations.
-    - Strips URL fragments
-    - Strips common marketing/tracking query parameters
-    - Normalizes scheme and host to lowercase
-    - Normalizes trailing slashes on path
-    """
-    if not url or not isinstance(url, str):
-        return ""
-
-    stripped = url.strip()
-    if not stripped:
-        return ""
-
-    try:
-        parsed = urllib.parse.urlsplit(stripped)
-        scheme = parsed.scheme.lower()
-        netloc = parsed.netloc.lower()
-
-        # Remove default ports if present
-        if ":" in netloc:
-            host, port = netloc.split(":", 1)
-            if (scheme == "http" and port == "80") or (scheme == "https" and port == "443"):
-                netloc = host
-
-        # Normalize path
-        path = parsed.path
-        if path and path != "/" and path.endswith("/"):
-            path = path[:-1]
-
-        # Filter out tracking query parameters
-        q_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
-        filtered_q = [(k, v) for k, v in q_pairs if k.lower() not in TRACKING_PARAMS]
-        new_query = urllib.parse.urlencode(filtered_q)
-
-        # Rebuild URL without fragment
-        return urllib.parse.urlunsplit((scheme, netloc, path, new_query, ""))
-    except Exception:
-        return stripped
+    """Delegate to deterministic `canonicalize_url`."""
+    return canonicalize_url(url)
 
 
 # ==============================================================================
@@ -502,3 +445,156 @@ def run_deduplication_audit(conn: sqlite3.Connection = None) -> dict:
 
 if __name__ == "__main__":
     run_deduplication_audit()
+
+
+# ==============================================================================
+# PERSISTENT CROSS-RUN & NEAR-DUPLICATE DETECTION (PHASE 2)
+# ==============================================================================
+
+
+def find_existing_exact_duplicate(
+    conn: sqlite3.Connection,
+    *,
+    link: str,
+    canonical_url: str | None = None,
+    source: str | None = None,
+    source_entry_id: str | None = None,
+    content_fp: str | None = None,
+) -> Optional[dict]:
+    """
+    Check SQLite for an existing exact duplicate across runs, batches, and sources.
+
+    Checks in order:
+      1. Exact `link` or `canonical_url` match (also detects if `content_fp` changed -> article update).
+      2. `(source, source_entry_id)` match when `source_entry_id` is non-empty.
+      3. `content_fingerprint` match when `content_fp` is non-empty (substantive content only).
+
+    Note: Identical titles alone are NEVER treated as definitive exact duplicates.
+    """
+    c_url = canonical_url or canonicalize_url(link)
+    row = conn.execute(
+        """
+        SELECT id, link, canonical_url, content_fingerprint
+        FROM articles
+        WHERE link = ? OR canonical_url = ?
+        LIMIT 1
+        """,
+        (link, c_url),
+    ).fetchone()
+    if row:
+        existing_fp = row["content_fingerprint"]
+        is_updated = bool(
+            content_fp
+            and existing_fp
+            and content_fp != existing_fp
+        )
+        return {
+            "duplicate_of_article_id": int(row["id"]),
+            "match_type": "canonical_url",
+            "is_updated_content": is_updated,
+        }
+
+    if source and source_entry_id:
+        row = conn.execute(
+            """
+            SELECT id, content_fingerprint
+            FROM articles
+            WHERE source = ? AND source_entry_id = ?
+            LIMIT 1
+            """,
+            (source, source_entry_id),
+        ).fetchone()
+        if row:
+            existing_fp = row["content_fingerprint"]
+            is_updated = bool(content_fp and existing_fp and content_fp != existing_fp)
+            return {
+                "duplicate_of_article_id": int(row["id"]),
+                "match_type": "source_entry_id",
+                "is_updated_content": is_updated,
+            }
+
+    if content_fp:
+        row = conn.execute(
+            """
+            SELECT id
+            FROM articles
+            WHERE content_fingerprint = ?
+            LIMIT 1
+            """,
+            (content_fp,),
+        ).fetchone()
+        if row:
+            return {
+                "duplicate_of_article_id": int(row["id"]),
+                "match_type": "content_fingerprint",
+                "is_updated_content": False,
+            }
+
+    return None
+
+
+def find_near_duplicate(
+    conn: sqlite3.Connection,
+    *,
+    title: str,
+    summary: str | None = None,
+    source: str | None = None,
+    window_days: int = 7,
+    threshold: float = 0.86,
+    short_title_threshold: float = 0.92,
+    max_candidates: int = 250,
+    auto_suppress: bool = False,
+) -> Optional[dict]:
+    """
+    Candidate-blocked near-duplicate detection against recent stored articles.
+
+    Avoids O(N^2) scans by restricting candidates to a recent publication/created window
+    (`max_candidates` rows) and requiring at least 2 shared significant tokens
+    (or 1 token for short titles) before computing SequenceMatcher + Jaccard.
+    """
+    incoming_tokens = extract_significant_tokens(title)
+    if not incoming_tokens:
+        return None
+
+    rows = conn.execute(
+        """
+        SELECT id, title, summary, source, published_at
+        FROM articles
+        WHERE created_at >= datetime('now', ?)
+        ORDER BY id DESC
+        LIMIT ?
+        """,
+        (f"-{max(1, int(window_days))} days", max_candidates),
+    ).fetchall()
+
+    best_match: Optional[dict] = None
+    best_score = 0.0
+    is_short = len(incoming_tokens) < 4
+    effective_threshold = short_title_threshold if is_short else threshold
+
+    for row in rows:
+        cand_title = row["title"] or ""
+        cand_tokens = extract_significant_tokens(cand_title)
+        if not cand_tokens:
+            continue
+
+        shared = incoming_tokens & cand_tokens
+        min_shared = 1 if (is_short or len(cand_tokens) <= 2) else 2
+        if len(shared) < min_shared:
+            continue
+
+        sim = calculate_title_similarity(title, cand_title)
+        score = sim["combined"]
+        if score >= effective_threshold and score > best_score:
+            best_score = score
+            # Preserve independent reporting across distinct sources unless auto_suppress=True & very high match
+            should_suppress = bool(auto_suppress and score >= 0.92 and sim["jaccard"] >= 0.75)
+            best_match = {
+                "duplicate_of_article_id": int(row["id"]),
+                "match_type": "near_duplicate" if should_suppress else "near_duplicate_shadow",
+                "similarity_score": round(score, 4),
+                "suppressed": should_suppress,
+                "candidate_source": row["source"],
+            }
+
+    return best_match
