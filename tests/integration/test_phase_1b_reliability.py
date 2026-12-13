@@ -260,7 +260,11 @@ def test_atomic_concurrent_job_claiming_and_lease_recovery(tmp_path):
 
     reclaimed = claim_next_analysis_job("w3", db_path=db_file)
     assert reclaimed is not None and reclaimed["id"] == 1
-    complete_analysis_job(1, db_path=db_file)
+    # Stale worker w1 cannot overwrite w3's active lease
+    assert complete_analysis_job(1, worker_id="w1", db_path=db_file) is False
+    assert fail_analysis_job(1, RuntimeError("stale"), worker_id="w1", db_path=db_file) is None
+    # Active owner w3 succeeds
+    assert complete_analysis_job(1, worker_id="w3", db_path=db_file) is True
     assert get_queue_stats(db_path=db_file)[STAGE_ANALYZED] == 1
 
 

@@ -146,6 +146,7 @@ class AnalysisWorker:
             resulting_stage = fail_analysis_job(
                 aid,
                 exc,
+                worker_id=self.worker_id,
                 max_retries=self.max_retries,
                 attempts=1,
                 db_path=self.db_path,
@@ -160,7 +161,9 @@ class AnalysisWorker:
 
         latency_ms = round((time.monotonic() - t0) * 1000, 1)
         if summary["status"] == "completed":
-            complete_analysis_job(aid, attempts=1, db_path=self.db_path)
+            updated = complete_analysis_job(aid, worker_id=self.worker_id, attempts=1, db_path=self.db_path)
+            if not updated:
+                logger.warning("[ARTICLE %d] Worker %s lost lease before completing", aid, self.worker_id)
             logger.info(
                 "[ARTICLE %d] analysis complete (provider=%s, latency=%.1fms, relevance=%s)",
                 aid,
@@ -180,6 +183,7 @@ class AnalysisWorker:
         resulting_stage = fail_analysis_job(
             aid,
             exc_obj,
+            worker_id=self.worker_id,
             max_retries=self.max_retries,
             attempts=1,
             db_path=self.db_path,

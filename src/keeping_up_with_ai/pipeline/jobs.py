@@ -183,12 +183,22 @@ def claim_next_analysis_job(
 def complete_analysis_job(
     article_id: int,
     *,
+    worker_id: Optional[str] = None,
     attempts: int = 1,
     conn: Optional[sqlite3.Connection] = None,
     db_path: str | Path | None = None,
-) -> None:
-    """Mark a claimed job as `ANALYZED` and clear lease/retry metadata."""
-    sql = """
+) -> bool:
+    """
+    Mark a claimed job as `ANALYZED` and clear lease/retry metadata.
+    When `worker_id` is provided, rejects stale completions if the lease was lost.
+    """
+    where_clause = "WHERE article_id = ?"
+    params: list[Any] = [STAGE_ANALYZED, max(1, attempts), article_id]
+    if worker_id is not None:
+        where_clause = "WHERE article_id = ? AND stage = ? AND claimed_by = ?"
+        params.extend([STAGE_ANALYZING, worker_id])
+
+    sql = f"""
         UPDATE article_pipeline_state
         SET stage = ?,
             analysis_attempts = analysis_attempts + ?,
@@ -199,40 +209,54 @@ def complete_analysis_job(
             last_error = NULL,
             error_type = NULL,
             updated_at = CURRENT_TIMESTAMP
-        WHERE article_id = ?
+        {where_clause}
     """
     if conn is not None:
-        conn.execute(sql, (STAGE_ANALYZED, max(1, attempts), article_id))
-        return
+        cur = conn.execute(sql, params)
+        return cur.rowcount > 0
 
     with db_session(db_path) as own_conn:
-        own_conn.execute(sql, (STAGE_ANALYZED, max(1, attempts), article_id))
+        cur = own_conn.execute(sql, params)
+        return cur.rowcount > 0
 
 
 def fail_analysis_job(
     article_id: int,
     error: Exception | str,
     *,
+    worker_id: Optional[str] = None,
     max_retries: int = 2,
     attempts: int = 1,
     base_backoff_seconds: int = 30,
     conn: Optional[sqlite3.Connection] = None,
     db_path: str | Path | None = None,
-) -> str:
+) -> Optional[str]:
     """
     Record an analysis failure and transition to `RETRY_WAIT` (if transient and within budget)
-    or terminal `FAILED`. Returns the resulting stage.
+    or terminal `FAILED`. Returns the resulting stage, or None if rejected due to stale lease.
     """
     transient = is_transient_error(error) if isinstance(error, Exception) else False
     err_type = error.__class__.__name__ if isinstance(error, Exception) else "Error"
     err_msg = f"{err_type}: {error}" if isinstance(error, Exception) else str(error)
 
-    def _apply(c: sqlite3.Connection) -> str:
+    def _apply(c: sqlite3.Connection) -> Optional[str]:
         row = c.execute(
-            "SELECT analysis_attempts FROM article_pipeline_state WHERE article_id = ?",
+            "SELECT stage, claimed_by, analysis_attempts FROM article_pipeline_state WHERE article_id = ?",
             (article_id,),
         ).fetchone()
-        prev_attempts = int(row["analysis_attempts"]) if row else 0
+        if not row:
+            return None
+        if worker_id is not None and (row["stage"] != STAGE_ANALYZING or row["claimed_by"] != worker_id):
+            logger.warning(
+                "[ARTICLE %d] Ignoring stale failure update from worker %s (owner=%s, stage=%s)",
+                article_id,
+                worker_id,
+                row["claimed_by"],
+                row["stage"],
+            )
+            return None
+
+        prev_attempts = int(row["analysis_attempts"])
         new_attempts = prev_attempts + max(1, attempts)
 
         if transient and new_attempts <= max_retries:
