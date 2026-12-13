@@ -7,11 +7,9 @@
 ## Phase 2: Intelligent Ingestion & Persistent Deduplication — COMPLETED
 - **Implemented:** Verified source expansion (11 active RSS/Atom feeds), `canonicalization.py`, `fingerprinting.py`, Migration `003` (`duplicate_relations`, indexed fingerprints), candidate-blocked near-duplicate shadow detection, `quality_filter.py`, SSRF-safe `enricher.py`, precompiled `arxiv_selector.py`, `HTTP 429 Retry-After` + jittered backoff, and `285/285` passing tests (`PHASE_2_INGESTION_REPORT.md`).
 
-## Phase 3: Embeddings, Event Clustering, Filtering, LLM Analysis & Ranking
-- **Objectives:** Benchmark candidate embedding models (`BENCHMARK_PLAN.md`); store `article_embeddings`; cluster related articles into `events` within a 48–72h window; gate noise/off-topic clusters before LLM; run 1 LLM analysis per Event (with optional cloud fallback); compute event-level scores.
-- **Files Affected:** New `embeddings/` and `clustering/` modules, `llm/provider.py`, `ranking/scorer.py`, `database.py`.
-- **Acceptance Criteria:** Verified benchmark report; duplicate/same-event articles grouped under 1 `event_id`; `>= 95%` `MUST_KNOW` recall on `phase_0_2_labels.jsonl`.
-- **Effort:** ~5–7 days | **Concepts to Learn:** Vector embeddings, cosine similarity, incremental clustering, precision/recall/NDCG@K evaluation.
+## Phase 3A: Embeddings & Incremental Event Clustering — COMPLETED (Feature-Flagged)
+- **Implemented:** `embeddings/` (`Mock`, `Tfidf`, lazy `Transformers` CPU providers, `float32` BLOB cache in `article_embeddings`), Migration `004` (`article_embeddings`, `events`, `event_articles`), `events/` (`matching.py` entity conflict guard, `clustering.py` drift-guarded incremental clusterer, `lifecycle.py`), `evaluation/phase_3a/` event-split dataset, and `291/291` passing tests (`PHASE_3A_REPORT.md`).
+- **Pending Approval:** Downloading `all-MiniLM-L6-v2` (~90 MB) / `bge-small-en-v1.5` (~130 MB) weights for live neural benchmark.
 
 ## Phase 4: Telegram Delivery & Event-Centric Dashboard
 - **Objectives:** Add consolidated Telegram digest mode (grouped top events vs per-article spam); update FastAPI dashboard to display Events (with linked source articles) and offload sync SQLite calls via `run_in_threadpool`.
