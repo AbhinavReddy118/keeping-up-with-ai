@@ -271,6 +271,22 @@ def update_article_enrichment(
 
     try:
         cursor = conn.cursor()
+        cols_in_db = {r[1] for r in cursor.execute("PRAGMA table_info(articles)").fetchall()}
+        if "content_fingerprint" in cols_in_db and content:
+            row = cursor.execute("SELECT title FROM articles WHERE id = ?", (article_id,)).fetchone()
+            title_val = row["title"] if row else ""
+            new_fp = compute_content_fingerprint(title_val, content) or None
+            if new_fp:
+                query = """
+                    UPDATE articles
+                    SET content = :content,
+                        enrichment_status = :status,
+                        enrichment_error = :error,
+                        content_fingerprint = :content_fingerprint,
+                        enriched_at = CURRENT_TIMESTAMP
+                    WHERE id = :article_id
+                """
+                payload["content_fingerprint"] = new_fp
         cursor.execute(query, payload)
         conn.commit()
         updated = cursor.rowcount > 0
