@@ -270,3 +270,66 @@ def cluster_unassigned_articles(
             logger.warning("[ARTICLE %s] Event clustering failed: %s", art.get("id"), exc)
 
     return stats
+
+
+def classify_pending_articles(
+    *,
+    db_path: str | Path | None = None,
+    limit: int = 50,
+    service: Any = None,
+) -> dict[str, int]:
+    """
+    Evaluate relevance, importance, and selective inference decisions for accepted
+    articles not yet recorded in `inference_decisions`.
+    """
+    from keeping_up_with_ai.relevance.service import RelevanceService
+
+    active_service = service or RelevanceService(db_path=db_path)
+    stats = {
+        "processed": 0,
+        "high_priority": 0,
+        "standard": 0,
+        "uncertain": 0,
+        "deferred": 0,
+        "skipped": 0,
+        "failed": 0,
+    }
+
+    with db_session(db_path, readonly=True) as ro_conn:
+        rows = ro_conn.execute(
+            """
+            SELECT a.*, COALESCE(e.source_count, 1) as event_source_count
+            FROM articles a
+            LEFT JOIN inference_decisions idc ON a.id = idc.article_id
+            LEFT JOIN event_articles ea ON a.id = ea.article_id
+            LEFT JOIN events e ON ea.event_id = e.id
+            WHERE idc.article_id IS NULL
+              AND COALESCE(a.quality_status, 'accepted') != 'quarantined'
+            ORDER BY a.id ASC
+            LIMIT ?
+            """,
+            (max(1, int(limit)),),
+        ).fetchall()
+        candidates = [dict(r) for r in rows]
+
+    for art in candidates:
+        try:
+            src_count = int(art.pop("event_source_count", 1) or 1)
+            res = active_service.evaluate_article(art, event_source_count=src_count)
+            stats["processed"] += 1
+            prop = res["decision"].proposed_decision
+            if prop == "ANALYZE_HIGH_PRIORITY":
+                stats["high_priority"] += 1
+            elif prop == "ANALYZE_STANDARD":
+                stats["standard"] += 1
+            elif prop == "REVIEW_UNCERTAIN":
+                stats["uncertain"] += 1
+            elif prop == "DEFER_LOW_PRIORITY":
+                stats["deferred"] += 1
+            elif prop == "SKIP_ANALYSIS_LOW_RELEVANCE":
+                stats["skipped"] += 1
+        except Exception as exc:
+            stats["failed"] += 1
+            logger.warning("[ARTICLE %s] Relevance classification failed: %s", art.get("id"), exc)
+
+    return stats

@@ -63,6 +63,7 @@ from keeping_up_with_ai.ingestion.rss_reader import (
 )
 from keeping_up_with_ai.llm.batch import BatchProcessor
 from keeping_up_with_ai.pipeline.engine import (
+    classify_pending_articles,
     cluster_unassigned_articles,
     deliver_pending_notifications,
     persist_normalized_articles,
@@ -478,6 +479,8 @@ class ContinuousMonitor:
         inserted = self.poll_due_sources(force_all=force_poll)
         if os.getenv("EVENT_CLUSTERING_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
             cluster_unassigned_articles(db_path=self.db_path, limit=self.batch_size)
+        if os.getenv("RELEVANCE_CLASSIFICATION_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+            classify_pending_articles(db_path=self.db_path, limit=self.batch_size)
         promoted = self.select_and_promote_arxiv_articles()
         if run_analysis:
             analyzed = self.process_pending_articles()

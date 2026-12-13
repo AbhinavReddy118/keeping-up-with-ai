@@ -273,11 +273,87 @@ def _migration_004_embeddings_and_events(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_event_articles_event_id ON event_articles(event_id)")
 
 
+def _migration_005_relevance_and_selective_inference(conn: sqlite3.Connection) -> None:
+    """Add persistent `article_relevance`, `event_relevance`, `inference_decisions`, and `user_feedback`."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS article_relevance (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            article_id INTEGER NOT NULL,
+            model_id TEXT NOT NULL,
+            model_version TEXT NOT NULL,
+            input_fingerprint TEXT NOT NULL,
+            predicted_label TEXT NOT NULL,
+            relevance_score REAL NOT NULL,
+            confidence REAL NOT NULL,
+            importance_score REAL NOT NULL,
+            importance_label TEXT NOT NULL,
+            decision_reason TEXT,
+            predicted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(article_id, model_id, model_version),
+            FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_article_relevance_aid ON article_relevance(article_id)")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS event_relevance (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL UNIQUE,
+            evidence_version TEXT NOT NULL,
+            model_version TEXT NOT NULL,
+            aggregated_relevance REAL NOT NULL,
+            importance_score REAL NOT NULL,
+            decided_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
+        )
+        """
+    )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS inference_decisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            article_id INTEGER NOT NULL UNIQUE,
+            event_id INTEGER,
+            proposed_decision TEXT NOT NULL,
+            applied_decision TEXT NOT NULL,
+            decision_reason TEXT,
+            policy_version TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            model_version TEXT NOT NULL,
+            shadow_mode INTEGER NOT NULL DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE,
+            FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE SET NULL
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_inference_decisions_proposed ON inference_decisions(proposed_decision)")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_feedback (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            article_id INTEGER NOT NULL,
+            feedback_type TEXT NOT NULL,
+            notes TEXT DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_user_feedback_aid ON user_feedback(article_id)")
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_pipeline_queue_and_delivery_columns", _migration_001_queue_and_delivery_columns),
     (2, "002_orphan_audit_and_fk_repair", _migration_002_orphan_audit_and_fk_repair),
     (3, "003_ingestion_dedup_and_provenance", _migration_003_ingestion_dedup_and_provenance),
     (4, "004_embeddings_and_events", _migration_004_embeddings_and_events),
+    (5, "005_relevance_and_selective_inference", _migration_005_relevance_and_selective_inference),
 ]
 
 

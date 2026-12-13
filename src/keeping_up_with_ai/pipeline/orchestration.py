@@ -15,6 +15,7 @@ from keeping_up_with_ai.database.connection import db_session
 from keeping_up_with_ai.delivery.telegram import TelegramConfig, deliver_ranked_articles
 from keeping_up_with_ai.ingestion.pipeline import run_pipeline
 from keeping_up_with_ai.pipeline.engine import (
+    classify_pending_articles,
     cluster_unassigned_articles,
     promote_arxiv,
     run_retention_maintenance,
@@ -220,6 +221,8 @@ def run_full_pipeline(
 
         if os.getenv("EVENT_CLUSTERING_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
             result["clustering"] = cluster_unassigned_articles(db_path=db_path, limit=analysis_limit or LLM_BATCH_SIZE)
+        if os.getenv("RELEVANCE_CLASSIFICATION_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+            result["relevance"] = classify_pending_articles(db_path=db_path, limit=analysis_limit or LLM_BATCH_SIZE)
 
         try:
             effective_limit = analysis_limit if analysis_limit is not None else LLM_BATCH_SIZE

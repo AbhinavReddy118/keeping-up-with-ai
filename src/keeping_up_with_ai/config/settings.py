@@ -77,3 +77,22 @@ EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM
 EMBEDDING_REVISION = os.getenv("EMBEDDING_REVISION", "main")
 EMBEDDING_BATCH_SIZE = max(1, int(os.getenv("EMBEDDING_BATCH_SIZE", "16")))
 
+# Phase 3B: Intelligent Relevance Classification & Selective Inference (safe defaults)
+RELEVANCE_CLASSIFICATION_ENABLED = os.getenv("RELEVANCE_CLASSIFICATION_ENABLED", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+RELEVANCE_SHADOW_MODE = os.getenv("RELEVANCE_SHADOW_MODE", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+RELEVANCE_CLASSIFIER_PROVIDER = os.getenv("RELEVANCE_CLASSIFIER_PROVIDER", "mock")
+_env_rel_dir = os.getenv("RELEVANCE_ARTIFACT_DIR", "").strip()
+RELEVANCE_ARTIFACT_DIR = (
+    Path(_env_rel_dir).expanduser().resolve() if _env_rel_dir else (DATA_DIR / "models" / "relevance_v1")
+)
+
