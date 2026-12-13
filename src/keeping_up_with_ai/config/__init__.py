@@ -30,6 +30,7 @@ from keeping_up_with_ai.config.sources import (
     UNSUPPORTED_SOURCES,
     VALID_TYPES,
     get_sources,
+    normalize_source_config,
     validate_source_config,
 )
 

@@ -1,16 +1,19 @@
 import pytest
-from keeping_up_with_ai.config.sources import get_sources, validate_source_config, DEFAULT_SOURCES
+from keeping_up_with_ai.config.sources import get_sources, validate_source_config
+
 
 def test_get_sources_default_enabled_only():
     sources = get_sources(enabled_only=True)
-    assert len(sources) == 7
+    assert len(sources) == 11
     for source in sources:
         assert source["enabled"] is True
+        assert source["source_id"]
+        assert source["poll_interval_seconds"] > 0
 
 
 def test_get_sources_all_includes_disabled():
     sources = get_sources(enabled_only=False)
-    assert len(sources) == 8
+    assert len(sources) == 12
     disabled_sources = [s for s in sources if not s["enabled"]]
     assert len(disabled_sources) == 1
     assert disabled_sources[0]["name"] == "Sample Disabled Feed"
@@ -65,7 +68,23 @@ def test_validate_source_config_invalid_enabled_boolean():
         "name": "String Enabled",
         "url": "https://example.com/feed",
         "type": "rss",
-        "enabled": "true",  # String instead of boolean
+        "enabled": "true",
     }
     with pytest.raises(ValueError, match="must be a boolean"):
         validate_source_config(invalid_source)
+
+
+def test_get_sources_rejects_duplicate_source_id_and_url():
+    dup_id = [
+        {"source_id": "dup", "name": "A", "url": "https://a.com/1.xml", "type": "rss", "enabled": True},
+        {"source_id": "dup", "name": "B", "url": "https://b.com/2.xml", "type": "rss", "enabled": True},
+    ]
+    with pytest.raises(ValueError, match="Duplicate source_id"):
+        get_sources(dup_id)
+
+    dup_url = [
+        {"source_id": "a", "name": "A", "url": "https://a.com/feed.xml", "type": "rss", "enabled": True},
+        {"source_id": "b", "name": "B", "url": "https://a.com/feed.xml", "type": "rss", "enabled": True},
+    ]
+    with pytest.raises(ValueError, match="Duplicate source URL"):
+        get_sources(dup_url)
