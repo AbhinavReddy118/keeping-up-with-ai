@@ -4,11 +4,8 @@
 - **Phase 1A:** Migrated to modular `src/keeping_up_with_ai/` layout, `pyproject.toml`, and deterministic `261/261` test baseline (`PHASE_1_RESTRUCTURING_REPORT.md`).
 - **Phase 1B:** Centralized SQLite (`WAL`, `foreign_keys=ON`, `busy_timeout`), versioned migrations + orphan archival, recoverable FK-safe retention, unified `pipeline/engine.py`, persistent `article_pipeline_state` job queue + background `AnalysisWorker`, explicit `DELIVERY_*` states, and `269/269` passing tests (`PHASE_1B_RELIABILITY_REPORT.md`).
 
-## Phase 2: Intelligent Ingestion & Persistent Deduplication
-- **Objectives:** Move sources + tiers to `config/sources.yaml`; add `normalized_url` and `content_fingerprint` indexed columns to `articles`; check recent DB rows (7–14 days) before inserting; expand safe RSS/Atom sources; precompile `arxiv_selector.py` regexes.
-- **Files Affected:** `sources.py`, `deduplication.py`, `storage.py`, `database.py`, `arxiv_selector.py`.
-- **Acceptance Criteria:** Cross-run and cross-source URL/title duplicates blocked before `articles` insert; `0` hardcoded feed tiers in `monitor.py`.
-- **Effort:** ~3–4 days | **Concepts to Learn:** URL canonicalization, content hashing, SQLite indexing, YAML schema validation.
+## Phase 2: Intelligent Ingestion & Persistent Deduplication — COMPLETED
+- **Implemented:** Verified source expansion (11 active RSS/Atom feeds), `canonicalization.py`, `fingerprinting.py`, Migration `003` (`duplicate_relations`, indexed fingerprints), candidate-blocked near-duplicate shadow detection, `quality_filter.py`, SSRF-safe `enricher.py`, precompiled `arxiv_selector.py`, `HTTP 429 Retry-After` + jittered backoff, and `285/285` passing tests (`PHASE_2_INGESTION_REPORT.md`).
 
 ## Phase 3: Embeddings, Event Clustering, Filtering, LLM Analysis & Ranking
 - **Objectives:** Benchmark candidate embedding models (`BENCHMARK_PLAN.md`); store `article_embeddings`; cluster related articles into `events` within a 48–72h window; gate noise/off-topic clusters before LLM; run 1 LLM analysis per Event (with optional cloud fallback); compute event-level scores.
