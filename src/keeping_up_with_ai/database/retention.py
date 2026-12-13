@@ -237,6 +237,30 @@ def prune_articles(db_path=None, archive_path=None, days: int | None = None) -> 
         arch.commit()
 
         for aid in archivable_ids:
+            # Reassign or archive any event whose representative_article_id is being pruned
+            rep_events = main.execute(
+                "SELECT id FROM events WHERE representative_article_id = ?",
+                (aid,),
+            ).fetchall()
+            for ev in rep_events:
+                eid = ev["id"]
+                alt = main.execute(
+                    "SELECT article_id FROM event_articles WHERE event_id = ? AND article_id != ? LIMIT 1",
+                    (eid, aid),
+                ).fetchone()
+                if alt:
+                    main.execute(
+                        "UPDATE events SET representative_article_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (alt["article_id"], eid),
+                    )
+                else:
+                    main.execute(
+                        "UPDATE events SET representative_article_id = NULL, status = 'archived', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (eid,),
+                    )
+
+            main.execute("DELETE FROM event_articles WHERE article_id = ?", (aid,))
+            main.execute("DELETE FROM article_embeddings WHERE article_id = ?", (aid,))
             main.execute("DELETE FROM arxiv_selection_log WHERE article_id = ?", (aid,))
             main.execute("DELETE FROM article_deliveries WHERE article_id = ?", (aid,))
             main.execute("DELETE FROM article_analysis WHERE article_id = ?", (aid,))

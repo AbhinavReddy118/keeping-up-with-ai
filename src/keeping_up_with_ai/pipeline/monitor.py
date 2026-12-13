@@ -63,6 +63,7 @@ from keeping_up_with_ai.ingestion.rss_reader import (
 )
 from keeping_up_with_ai.llm.batch import BatchProcessor
 from keeping_up_with_ai.pipeline.engine import (
+    cluster_unassigned_articles,
     deliver_pending_notifications,
     persist_normalized_articles,
     promote_arxiv,
@@ -475,6 +476,8 @@ class ContinuousMonitor:
     def step(self, force_poll: bool = False, *, run_analysis: bool = True) -> Dict[str, int]:
         """Execute one monitoring cycle (ingestion + arXiv promotion + optional sync analysis + delivery)."""
         inserted = self.poll_due_sources(force_all=force_poll)
+        if os.getenv("EVENT_CLUSTERING_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+            cluster_unassigned_articles(db_path=self.db_path, limit=self.batch_size)
         promoted = self.select_and_promote_arxiv_articles()
         if run_analysis:
             analyzed = self.process_pending_articles()

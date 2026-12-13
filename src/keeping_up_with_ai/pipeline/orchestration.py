@@ -14,7 +14,11 @@ from keeping_up_with_ai.config.settings import LLM_BATCH_SIZE, LLM_MAX_RETRIES
 from keeping_up_with_ai.database.connection import db_session
 from keeping_up_with_ai.delivery.telegram import TelegramConfig, deliver_ranked_articles
 from keeping_up_with_ai.ingestion.pipeline import run_pipeline
-from keeping_up_with_ai.pipeline.engine import promote_arxiv, run_retention_maintenance
+from keeping_up_with_ai.pipeline.engine import (
+    cluster_unassigned_articles,
+    promote_arxiv,
+    run_retention_maintenance,
+)
 from keeping_up_with_ai.pipeline.jobs import enqueue_article
 from keeping_up_with_ai.pipeline.state import STAGE_NEW, STAGE_STORED
 from keeping_up_with_ai.pipeline.worker import AnalysisWorker
@@ -213,6 +217,9 @@ def run_full_pipeline(
 
         # Promote eligible STORED arXiv articles within daily UTC budget
         promote_arxiv(db_path=db_path)
+
+        if os.getenv("EVENT_CLUSTERING_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+            result["clustering"] = cluster_unassigned_articles(db_path=db_path, limit=analysis_limit or LLM_BATCH_SIZE)
 
         try:
             effective_limit = analysis_limit if analysis_limit is not None else LLM_BATCH_SIZE
