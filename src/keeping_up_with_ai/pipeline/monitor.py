@@ -18,6 +18,7 @@ import argparse
 import json
 import logging
 import os
+import random
 import signal
 import sys
 import threading
@@ -55,7 +56,11 @@ from keeping_up_with_ai.delivery.telegram import (
 )
 from keeping_up_with_ai.ingestion.enricher import enrich_article
 from keeping_up_with_ai.ingestion.normalizer import normalize_article
-from keeping_up_with_ai.ingestion.rss_reader import fetch_rss_feed_conditional
+from keeping_up_with_ai.ingestion.rss_reader import (
+    FeedPermanentError,
+    FeedRateLimitError,
+    fetch_rss_feed_conditional,
+)
 from keeping_up_with_ai.llm.batch import BatchProcessor
 from keeping_up_with_ai.pipeline.engine import (
     deliver_pending_notifications,
@@ -67,7 +72,7 @@ from keeping_up_with_ai.pipeline.jobs import get_queue_stats
 from keeping_up_with_ai.pipeline.state import PENDING_DASHBOARD_STAGES
 from keeping_up_with_ai.pipeline.worker import AnalysisWorker
 from keeping_up_with_ai.ranking.scorer import score_article
-from keeping_up_with_ai.config.sources import DEFAULT_SOURCES
+from keeping_up_with_ai.config.sources import DEFAULT_SOURCES, get_sources
 from keeping_up_with_ai.database.storage import save_article
 
 logging.basicConfig(
@@ -76,15 +81,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger("monitor")
 
-# Source Tier Definitions matching Step 3
+# Backwards-compatible mapping derived from source registry
 SOURCE_TIERS = {
-    "OpenAI News": ("tier1", MONITOR_POLL_INTERVAL_TIER1_MINUTES * 60),
-    "Google DeepMind Blog": ("tier1", MONITOR_POLL_INTERVAL_TIER1_MINUTES * 60),
-    "Microsoft Research": ("tier1", MONITOR_POLL_INTERVAL_TIER1_MINUTES * 60),
-    "Hugging Face Blog": ("tier1", MONITOR_POLL_INTERVAL_TIER1_MINUTES * 60),
-    "MIT Tech Review AI": ("tier2", MONITOR_POLL_INTERVAL_TIER2_MINUTES * 60),
-    "Hacker News AI": ("tier2", MONITOR_POLL_INTERVAL_TIER2_MINUTES * 60),
-    "arXiv CS.AI Papers": ("tier3", MONITOR_POLL_INTERVAL_TIER3_HOURS * 3600),
+    src["name"]: (src.get("trust_tier", "tier2"), src.get("poll_interval_seconds", 1800))
+    for src in get_sources(enabled_only=True)
 }
 
 
@@ -130,26 +130,46 @@ class ContinuousMonitor:
         return conn
 
     def init_source_states(self) -> None:
-        """Seed source_state table with configured sources if missing."""
+        """Seed source_state table with validated configured sources."""
         with self._open_conn() as conn:
             cursor = conn.cursor()
-            for src in DEFAULT_SOURCES:
-                if not src.get("enabled", True):
-                    continue
+            for src in get_sources(enabled_only=True):
                 name = src["name"]
                 url = src["url"]
-                tier, interval = SOURCE_TIERS.get(name, ("tier2", 1800))
+                tier = src.get("trust_tier", "tier2")
+                interval = int(src.get("poll_interval_seconds", 1800))
+                source_id = src.get("source_id")
+                category = src.get("category", "other")
+                priority = int(src.get("priority", 50))
+                extraction_strategy = src.get("extraction_strategy", "rss_or_scrape")
+                timeout_seconds = float(src.get("timeout_seconds", 15.0))
                 cursor.execute(
                     """
                     INSERT INTO source_state (
-                        source_name, url, tier, poll_interval_seconds, next_due_at
-                    ) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                        source_name, url, tier, poll_interval_seconds, next_due_at,
+                        source_id, category, priority, extraction_strategy, timeout_seconds
+                    ) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?)
                     ON CONFLICT(source_name) DO UPDATE SET
                         url = excluded.url,
                         tier = excluded.tier,
-                        poll_interval_seconds = excluded.poll_interval_seconds
+                        poll_interval_seconds = excluded.poll_interval_seconds,
+                        source_id = excluded.source_id,
+                        category = excluded.category,
+                        priority = excluded.priority,
+                        extraction_strategy = excluded.extraction_strategy,
+                        timeout_seconds = excluded.timeout_seconds
                     """,
-                    (name, url, tier, interval),
+                    (
+                        name,
+                        url,
+                        tier,
+                        interval,
+                        source_id,
+                        category,
+                        priority,
+                        extraction_strategy,
+                        timeout_seconds,
+                    ),
                 )
             conn.commit()
 
@@ -254,10 +274,57 @@ class ContinuousMonitor:
             logger.info("[%s] %d new articles", name.upper(), new_inserted)
             return new_inserted
 
+        except FeedRateLimitError as rl_exc:
+            failures += 1
+            base_backoff = rl_exc.retry_after_seconds or min(interval * (2 ** min(failures, 4)), 86400)
+            backoff_sec = min(int(base_backoff * random.uniform(1.0, 1.15)), 86400)
+            next_due_dt = datetime.now(timezone.utc) + timedelta(seconds=backoff_sec)
+            next_due_iso = next_due_dt.strftime("%Y-%m-%d %H:%M:%S")
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            logger.warning("[%s] rate limited (429): %s (retry in %ds)", name.upper(), rl_exc, backoff_sec)
+            with self._open_conn() as conn:
+                conn.execute(
+                    """
+                    UPDATE source_state SET
+                        last_polled_at = ?,
+                        consecutive_failures = ?,
+                        next_due_at = ?,
+                        last_http_status = 429,
+                        last_error = ?
+                    WHERE source_name = ?
+                    """,
+                    (now_iso, failures, next_due_iso, str(rl_exc), name),
+                )
+                conn.commit()
+            return 0
+
+        except FeedPermanentError as perm_exc:
+            failures += 1
+            backoff_sec = min(max(interval * 4, 21600), 86400)
+            next_due_dt = datetime.now(timezone.utc) + timedelta(seconds=backoff_sec)
+            next_due_iso = next_due_dt.strftime("%Y-%m-%d %H:%M:%S")
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            logger.error("[%s] permanent HTTP error: %s (retry in %ds)", name.upper(), perm_exc, backoff_sec)
+            with self._open_conn() as conn:
+                conn.execute(
+                    """
+                    UPDATE source_state SET
+                        last_polled_at = ?,
+                        consecutive_failures = ?,
+                        next_due_at = ?,
+                        last_error = ?
+                    WHERE source_name = ?
+                    """,
+                    (now_iso, failures, next_due_iso, str(perm_exc), name),
+                )
+                conn.commit()
+            return 0
+
         except Exception as exc:
             failures += 1
-            # Exponential backoff capped at 24 hours
-            backoff_sec = min(interval * (2 ** min(failures, 4)), 86400)
+            # Bounded exponential backoff with +/-10% jitter, capped at 24 hours
+            raw_backoff = min(interval * (2 ** min(failures, 4)), 86400)
+            backoff_sec = max(1, int(raw_backoff * random.uniform(0.9, 1.1)))
             next_due_dt = datetime.now(timezone.utc) + timedelta(seconds=backoff_sec)
             next_due_iso = next_due_dt.strftime("%Y-%m-%d %H:%M:%S")
             now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")

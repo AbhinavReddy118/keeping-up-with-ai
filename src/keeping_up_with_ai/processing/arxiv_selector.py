@@ -109,6 +109,17 @@ CATEGORIES_DEF: Dict[str, List[Tuple[str, str, bool]]] = {
     ],
 }
 
+# Precompile all category regexes once at module load (avoiding per-article re.compile overhead)
+_COMPILED_CATEGORIES: Dict[str, List[Tuple[str, re.Pattern[str]]]] = {
+    cat_name: [
+        (term_key, re.compile(pat_str, 0 if case_sens else re.IGNORECASE))
+        for term_key, pat_str, case_sens in term_defs
+    ]
+    for cat_name, term_defs in CATEGORIES_DEF.items()
+}
+
+_ARXIV_ID_RE = re.compile(r"(?:arxiv\.org/(?:abs|pdf)/|oai:arXiv\.org:)([0-9]{4}\.[0-9]{4,5})(?:v(\d+))?", re.IGNORECASE)
+
 # Announce type ranking prior (Requirement 5)
 ANNOUNCE_BONUS: Dict[str, float] = {
     "new": 1.0,
@@ -120,6 +131,17 @@ ANNOUNCE_BONUS: Dict[str, float] = {
 # ------------------------------------------------------------------------------
 # 2. HELPER FUNCTIONS
 # ------------------------------------------------------------------------------
+
+def extract_arxiv_id_and_version(link: str = "", guid: str = "") -> Tuple[Optional[str], int]:
+    """Extract canonical base arXiv ID (e.g. '2610.12345') and integer version (default 1)."""
+    for candidate in (link or "", guid or ""):
+        m = _ARXIV_ID_RE.search(candidate)
+        if m:
+            base_id = m.group(1)
+            ver = int(m.group(2)) if m.group(2) else 1
+            return base_id, ver
+    return None, 1
+
 
 def is_arxiv_article(source: str, link: str = "") -> bool:
     """Return True if the source name or link indicates an arXiv article."""
@@ -199,11 +221,9 @@ def score_arxiv_article(
     abstract_matches: Dict[str, List[str]] = {}
     specific_term_count = 0
 
-    for cat_name, term_defs in CATEGORIES_DEF.items():
+    for cat_name, compiled_terms in _COMPILED_CATEGORIES.items():
         matched_in_title: Set[str] = set()
-        for term_key, pat_str, case_sens in term_defs:
-            flags = 0 if case_sens else re.IGNORECASE
-            pat = re.compile(pat_str, flags)
+        for term_key, pat in compiled_terms:
             if pat.search(clean_title):
                 # Avoid sub-phrase double counting (e.g. LLM + language model)
                 if term_key == "language model" and ("large language model" in matched_in_title or "LLM" in matched_in_title):
@@ -215,9 +235,7 @@ def score_arxiv_article(
             title_matches[cat_name] = sorted(matched_in_title)
 
         matched_in_abs: Set[str] = set()
-        for term_key, pat_str, case_sens in term_defs:
-            flags = 0 if case_sens else re.IGNORECASE
-            pat = re.compile(pat_str, flags)
+        for term_key, pat in compiled_terms:
             if pat.search(abstract):
                 if term_key == "language model" and ("large language model" in matched_in_abs or "LLM" in matched_in_abs):
                     continue

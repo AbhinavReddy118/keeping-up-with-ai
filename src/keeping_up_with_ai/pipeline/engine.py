@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 from keeping_up_with_ai.database.connection import db_session
 from keeping_up_with_ai.database.retention import prune_articles
-from keeping_up_with_ai.database.storage import save_article
+from keeping_up_with_ai.database.storage import record_duplicate_relation, save_article
 from keeping_up_with_ai.delivery.telegram import TelegramConfig, send_notification_for_article
 from keeping_up_with_ai.pipeline.jobs import enqueue_article
 from keeping_up_with_ai.pipeline.state import STAGE_NEW, STAGE_STORED
@@ -23,6 +23,11 @@ from keeping_up_with_ai.processing.arxiv_selector import (
     is_arxiv_article,
     promote_top_arxiv_candidates,
 )
+from keeping_up_with_ai.processing.deduplication import (
+    find_existing_exact_duplicate,
+    find_near_duplicate,
+)
+from keeping_up_with_ai.processing.quality_filter import evaluate_article_quality
 
 logger = logging.getLogger(__name__)
 
@@ -32,10 +37,12 @@ def persist_normalized_articles(
     *,
     conn: Optional[sqlite3.Connection] = None,
     db_path: str | Path | None = None,
+    near_dup_auto_suppress: bool = False,
 ) -> int:
     """
-    Persist normalized articles into `articles` and enqueue newly inserted rows
-    into `article_pipeline_state` (`STORED` for arXiv, `NEW` otherwise).
+    Persist normalized articles into `articles` with persistent cross-run exact
+    deduplication, candidate-blocked near-duplicate evaluation, and preliminary
+    quality filtering. Enqueues eligible articles into `article_pipeline_state`.
     Returns count of newly inserted articles.
     """
     if not articles:
@@ -45,22 +52,106 @@ def persist_normalized_articles(
         inserted = 0
         for article in articles:
             try:
-                is_new = save_article(article, conn=c)
+                q = evaluate_article_quality(article)
+                art_payload = dict(article)
+                art_payload["quality_status"] = q["quality_status"]
+                art_payload["quality_reason"] = q["quality_reason"]
+
+                # 1. Persistent exact duplicate check (across batches, sources, restarts)
+                exact_dup = find_existing_exact_duplicate(
+                    c,
+                    link=art_payload["link"],
+                    canonical_url=art_payload.get("canonical_url"),
+                    source=art_payload.get("source"),
+                    source_entry_id=art_payload.get("source_entry_id"),
+                    content_fp=art_payload.get("content_fingerprint"),
+                )
+                if exact_dup is not None:
+                    target_id = exact_dup["duplicate_of_article_id"]
+                    if exact_dup.get("is_updated_content"):
+                        c.execute(
+                            """
+                            UPDATE articles
+                            SET summary = COALESCE(?, summary),
+                                content_fingerprint = ?,
+                                title_fingerprint = COALESCE(?, title_fingerprint),
+                                raw_content = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                art_payload.get("summary"),
+                                art_payload.get("content_fingerprint"),
+                                art_payload.get("title_fingerprint"),
+                                art_payload.get("raw_content", "{}"),
+                                target_id,
+                            ),
+                        )
+                        logger.info("[ARTICLE %d] updated content detected via %s", target_id, exact_dup["match_type"])
+                    else:
+                        record_duplicate_relation(
+                            duplicate_of_article_id=target_id,
+                            match_type=exact_dup["match_type"],
+                            similarity_score=1.0,
+                            source=art_payload.get("source"),
+                            candidate_link=art_payload.get("link"),
+                            candidate_title=art_payload.get("title"),
+                            suppressed=True,
+                            conn=c,
+                        )
+                    continue
+
+                # 2. Candidate-blocked near-duplicate check (shadow mode by default)
+                near_dup = find_near_duplicate(
+                    c,
+                    title=art_payload["title"],
+                    summary=art_payload.get("summary"),
+                    source=art_payload.get("source"),
+                    auto_suppress=near_dup_auto_suppress,
+                )
+                if near_dup and near_dup.get("suppressed"):
+                    record_duplicate_relation(
+                        duplicate_of_article_id=near_dup["duplicate_of_article_id"],
+                        match_type=near_dup["match_type"],
+                        similarity_score=near_dup["similarity_score"],
+                        source=art_payload.get("source"),
+                        candidate_link=art_payload.get("link"),
+                        candidate_title=art_payload.get("title"),
+                        suppressed=True,
+                        conn=c,
+                    )
+                    continue
+
+                is_new = save_article(art_payload, conn=c)
                 if not is_new:
                     continue
                 row = c.execute(
                     "SELECT id, source, link FROM articles WHERE link = ?",
-                    (article["link"],),
+                    (art_payload["link"],),
                 ).fetchone()
                 if row:
                     aid = int(row["id"])
-                    init_stage = (
-                        STAGE_STORED
-                        if is_arxiv_article(row["source"] or "", row["link"] or "")
-                        else STAGE_NEW
-                    )
-                    enqueue_article(aid, stage=init_stage, conn=c)
-                    logger.info("[ARTICLE %d] stored (stage: %s)", aid, init_stage)
+                    if near_dup is not None:
+                        record_duplicate_relation(
+                            article_id=aid,
+                            duplicate_of_article_id=near_dup["duplicate_of_article_id"],
+                            match_type=near_dup["match_type"],
+                            similarity_score=near_dup["similarity_score"],
+                            source=art_payload.get("source"),
+                            candidate_link=art_payload.get("link"),
+                            candidate_title=art_payload.get("title"),
+                            suppressed=False,
+                            conn=c,
+                        )
+                    if q["quality_status"] != "quarantined":
+                        init_stage = (
+                            STAGE_STORED
+                            if is_arxiv_article(row["source"] or "", row["link"] or "")
+                            else STAGE_NEW
+                        )
+                        enqueue_article(aid, stage=init_stage, conn=c)
+                        logger.info("[ARTICLE %d] stored (stage: %s)", aid, init_stage)
+                    else:
+                        logger.info("[ARTICLE %d] quarantined (%s)", aid, q["quality_reason"])
                     inserted += 1
             except Exception as exc:
                 logger.error("Storage error for '%s': %s", article.get("link"), exc)

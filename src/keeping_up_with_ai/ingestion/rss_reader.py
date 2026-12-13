@@ -1,11 +1,42 @@
+import email.utils
 import logging
 import urllib.request
 import urllib.error
+from datetime import datetime, timezone
+from typing import Optional
 import feedparser
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "AI-News-Digest/1.0 (+https://github.com/AbhinavReddy118/Ai_news_digest)"
+USER_AGENT = "AI-News-Digest/2.0 (+https://github.com/AbhinavReddy118/keeping-up-with-ai)"
+
+
+class FeedRateLimitError(RuntimeError):
+    """Raised when a feed server returns HTTP 429 Too Many Requests."""
+
+    def __init__(self, message: str, retry_after_seconds: Optional[int] = None):
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+class FeedPermanentError(RuntimeError):
+    """Raised on permanent HTTP 4xx errors (e.g. 401, 403, 404, 410)."""
+
+
+def _parse_retry_after(value: Optional[str]) -> Optional[int]:
+    if not value:
+        return None
+    stripped = value.strip()
+    if stripped.isdigit():
+        return max(1, int(stripped))
+    try:
+        dt = email.utils.parsedate_to_datetime(stripped)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = int((dt - datetime.now(timezone.utc)).total_seconds())
+        return max(1, delta)
+    except Exception:
+        return None
 
 def parse_rss_content(content: str | bytes) -> list[dict]:
     """
@@ -86,6 +117,18 @@ def fetch_rss_feed_conditional(
         if e.code == 304:
             logger.info(f"Feed '{feed_url}' not modified (HTTP 304).")
             return [], etag, last_modified, True
+
+        if e.code == 429:
+            retry_after = _parse_retry_after(e.headers.get("Retry-After") if e.headers else None)
+            logger.warning(f"Rate limited (HTTP 429) fetching '{feed_url}' (Retry-After={retry_after}s)")
+            raise FeedRateLimitError(
+                f"HTTP 429 rate limited fetching feed: {e.reason}",
+                retry_after_seconds=retry_after,
+            ) from e
+
+        if e.code in (401, 403, 404, 410):
+            logger.error(f"Permanent HTTP error ({e.code}) while fetching feed '{feed_url}': {e.reason}")
+            raise FeedPermanentError(f"HTTP {e.code} error fetching feed: {e.reason}") from e
 
         logger.error(f"HTTP error ({e.code}) while fetching feed '{feed_url}': {e.reason}")
         raise RuntimeError(f"HTTP {e.code} error fetching feed: {e.reason}") from e

@@ -6,9 +6,16 @@ Converts heterogeneous raw RSS/Atom entry dictionaries into standard Article rep
 import html
 import json
 import logging
+import unicodedata
 from datetime import datetime, timezone
 import email.utils
 from html.parser import HTMLParser
+
+from keeping_up_with_ai.processing.canonicalization import canonicalize_url
+from keeping_up_with_ai.processing.fingerprinting import (
+    compute_content_fingerprint,
+    compute_title_fingerprint,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +143,8 @@ def normalize_article(raw_entry: dict, source_info: dict | str) -> dict:
     title = raw_entry.get("title")
     if not title or not isinstance(title, str) or not title.strip():
         raise ValueError("Article title is missing or empty")
-    title = title.strip()
+    title = unicodedata.normalize("NFKC", title.strip())
+    title = " ".join(title.split())
 
     # Validate required link
     link = raw_entry.get("link")
@@ -147,13 +155,25 @@ def normalize_article(raw_entry: dict, source_info: dict | str) -> dict:
     if not (link.startswith("http://") or link.startswith("https://")):
         raise ValueError(f"Invalid article link URL scheme: '{link}'")
 
-    # Clean optional summary
+    # Clean optional summary (Unicode NFKC normalized)
     raw_summary = raw_entry.get("summary") or raw_entry.get("description")
     summary = clean_html(raw_summary)
+    if summary:
+        summary = " ".join(unicodedata.normalize("NFKC", summary).split())
 
-    # Normalize publication date
+    # Normalize publication date (never fabricated when missing)
     raw_date = raw_entry.get("published_at") or raw_entry.get("published") or raw_entry.get("updated")
     published_at = normalize_datetime(raw_date)
+
+    canonical_url = canonicalize_url(link) or link
+    source_entry_id = raw_entry.get("guid") or raw_entry.get("id")
+    if isinstance(source_entry_id, str):
+        source_entry_id = source_entry_id.strip() or None
+    else:
+        source_entry_id = None
+
+    title_fp = compute_title_fingerprint(title) or None
+    content_fp = compute_content_fingerprint(title, summary) or None
 
     # Preserve original raw entry and source context as a JSON string
     raw_content_payload = {
@@ -165,8 +185,12 @@ def normalize_article(raw_entry: dict, source_info: dict | str) -> dict:
     return {
         "title": title,
         "link": link,
+        "canonical_url": canonical_url,
+        "source_entry_id": source_entry_id,
         "summary": summary,
         "source": source_name,
         "published_at": published_at,
+        "title_fingerprint": title_fp,
+        "content_fingerprint": content_fp,
         "raw_content": raw_content,
     }

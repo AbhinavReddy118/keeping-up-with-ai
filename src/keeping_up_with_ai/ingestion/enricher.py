@@ -7,10 +7,13 @@ while stripping boilerplate/navigation/scripts, and idempotently stores the extr
 content in the database without modifying original RSS metadata.
 """
 
+import ipaddress
 import json
 import logging
 import re
+import socket
 import sqlite3
+import urllib.parse
 from typing import Optional
 
 import httpx
@@ -20,6 +23,10 @@ from keeping_up_with_ai.database.connection import get_connection
 from keeping_up_with_ai.database.storage import get_article_by_id, update_article_enrichment
 
 logger = logging.getLogger(__name__)
+
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MB cap to prevent unbounded downloads
+MAX_REDIRECTS = 3
+ALLOWED_CONTENT_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
 
 DEFAULT_USER_AGENT = (
     "AI-News-Digest-Enricher/1.0 "
@@ -179,29 +186,117 @@ def extract_article_text_from_html(html: str) -> Optional[str]:
     return cleaned_text
 
 
+def validate_safe_external_url(url: str) -> tuple[bool, Optional[str]]:
+    """
+    Validate URL scheme and guard against SSRF to localhost or private/reserved networks.
+    """
+    if not url or not isinstance(url, str):
+        return False, f"Invalid URL: {url}"
+    stripped = url.strip()
+    try:
+        parsed = urllib.parse.urlsplit(stripped)
+    except ValueError:
+        return False, f"Malformed URL: {url}"
+
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False, f"Unsupported URL scheme: {parsed.scheme}"
+
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False, "URL missing hostname"
+
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+        return False, f"Blocked local hostname: {host}"
+
+    # Check literal IP first
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_reserved
+            or ip_obj.is_multicast
+        ):
+            return False, f"Blocked private/reserved IP: {host}"
+        return True, None
+    except ValueError:
+        pass
+
+    # Resolve DNS if available and reject private/loopback targets
+    try:
+        infos = socket.getaddrinfo(host, None)
+        for info in infos:
+            addr = info[4][0]
+            try:
+                ip_obj = ipaddress.ip_address(addr)
+                if (
+                    ip_obj.is_private
+                    or ip_obj.is_loopback
+                    or ip_obj.is_link_local
+                    or ip_obj.is_reserved
+                    or ip_obj.is_multicast
+                ):
+                    return False, f"Blocked DNS resolution to private IP ({addr}) for {host}"
+            except ValueError:
+                continue
+    except socket.gaierror:
+        # Allow HTTP client to surface DNS failure or mock in offline tests
+        pass
+
+    return True, None
+
+
 def fetch_webpage_content(
     url: str,
     timeout: float = DEFAULT_TIMEOUT,
     user_agent: str = DEFAULT_USER_AGENT,
 ) -> tuple[Optional[str], Optional[str]]:
     """
-    Fetch the webpage at URL and extract readable article text.
-
-    Returns:
-        (extracted_text, error_message): Extracted text if successful, or error details.
-        Never raises network or parsing exceptions.
+    Fetch the webpage at URL with SSRF, redirect, content-type, and size safeguards,
+    and extract readable article text. Never raises network or parsing exceptions.
     """
-    if not url or not isinstance(url, str) or not url.strip().startswith(("http://", "https://")):
-        return None, f"Invalid URL: {url}"
+    ok, err = validate_safe_external_url(url)
+    if not ok:
+        return None, f"Invalid URL: {err}"
 
     headers = {"User-Agent": user_agent}
+    current_url = url.strip()
 
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=True, headers=headers) as client:
-            response = client.get(url)
+        with httpx.Client(timeout=timeout, follow_redirects=False, headers=headers) as client:
+            response = None
+            for _ in range(MAX_REDIRECTS + 1):
+                response = client.get(current_url)
+                if response.status_code in (301, 302, 303, 307, 308):
+                    loc = response.headers.get("location")
+                    if not loc:
+                        return None, f"HTTP redirect ({response.status_code}) missing Location header"
+                    next_url = urllib.parse.urljoin(current_url, loc)
+                    ok_redir, err_redir = validate_safe_external_url(next_url)
+                    if not ok_redir:
+                        return None, f"Blocked unsafe redirect: {err_redir}"
+                    current_url = next_url
+                    continue
+                break
+            else:
+                return None, f"Exceeded maximum redirects ({MAX_REDIRECTS})"
+
+        if response is None:
+            return None, "Empty HTTP response"
 
         if response.status_code >= 400:
             return None, f"HTTP error {response.status_code}: {response.reason_phrase}"
+
+        raw_ctype = response.headers.get("content-type") if response.headers else None
+        if isinstance(raw_ctype, str) and raw_ctype.strip():
+            ctype = raw_ctype.lower()
+            if not any(allowed in ctype for allowed in ALLOWED_CONTENT_TYPES):
+                return None, f"Unsupported content-type: {ctype.split(';')[0].strip()}"
+
+        raw_bytes = getattr(response, "content", None)
+        if isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > MAX_RESPONSE_BYTES:
+            return None, f"Response exceeded maximum size ({len(raw_bytes)} > {MAX_RESPONSE_BYTES} bytes)"
 
         extracted_text = extract_article_text_from_html(response.text)
         if not extracted_text:
