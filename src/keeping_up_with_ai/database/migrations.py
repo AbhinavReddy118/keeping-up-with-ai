@@ -208,10 +208,76 @@ def _migration_003_ingestion_dedup_and_provenance(conn: sqlite3.Connection) -> N
     )
 
 
+def _migration_004_embeddings_and_events(conn: sqlite3.Connection) -> None:
+    """Add persistent `article_embeddings`, `events`, and `event_articles` tables."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS article_embeddings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            article_id INTEGER NOT NULL,
+            model_name TEXT NOT NULL,
+            model_revision TEXT NOT NULL,
+            input_prep_version TEXT NOT NULL,
+            input_fingerprint TEXT NOT NULL,
+            embedding_dim INTEGER NOT NULL,
+            vector_blob BLOB NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(article_id, model_name, model_revision, input_prep_version),
+            FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_article_embeddings_aid ON article_embeddings(article_id)")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            representative_article_id INTEGER,
+            event_title TEXT NOT NULL,
+            centroid_blob BLOB,
+            embedding_dim INTEGER,
+            model_name TEXT,
+            model_revision TEXT,
+            primary_org TEXT,
+            primary_model TEXT,
+            first_seen_at TEXT,
+            last_seen_at TEXT,
+            article_count INTEGER NOT NULL DEFAULT 1,
+            source_count INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(representative_article_id) REFERENCES articles(id) ON DELETE SET NULL
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_status_last_seen ON events(status, last_seen_at)")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS event_articles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL,
+            article_id INTEGER NOT NULL UNIQUE,
+            assignment_similarity REAL,
+            assignment_reason TEXT,
+            algorithm_version TEXT NOT NULL DEFAULT '1.0',
+            assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE,
+            FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_event_articles_event_id ON event_articles(event_id)")
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_pipeline_queue_and_delivery_columns", _migration_001_queue_and_delivery_columns),
     (2, "002_orphan_audit_and_fk_repair", _migration_002_orphan_audit_and_fk_repair),
     (3, "003_ingestion_dedup_and_provenance", _migration_003_ingestion_dedup_and_provenance),
+    (4, "004_embeddings_and_events", _migration_004_embeddings_and_events),
 ]
 
 

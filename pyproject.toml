@@ -25,6 +25,12 @@ eval = [
     "scikit-learn>=1.5.0",
     "numpy>=1.26.0",
 ]
+embeddings = [
+    "numpy>=1.26.0",
+    "scikit-learn>=1.5.0",
+    "torch>=2.1.0",
+    "transformers>=4.40.0",
+]
 
 [project.scripts]
 ai-news-digest = "keeping_up_with_ai.cli:main"

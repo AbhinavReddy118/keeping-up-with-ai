@@ -65,3 +65,15 @@ MONITOR_BATCH_SIZE = int(os.getenv("MONITOR_BATCH_SIZE", "10"))
 # ArXiv Analysis Selection Layer Configuration
 ARXIV_DAILY_ANALYSIS_BUDGET = int(os.getenv("ARXIV_DAILY_ANALYSIS_BUDGET", "50"))
 
+# Phase 3A: Semantic Embeddings & Event Clustering (feature-flagged, safe defaults)
+EVENT_CLUSTERING_ENABLED = os.getenv("EVENT_CLUSTERING_ENABLED", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "mock")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+EMBEDDING_REVISION = os.getenv("EMBEDDING_REVISION", "main")
+EMBEDDING_BATCH_SIZE = max(1, int(os.getenv("EMBEDDING_BATCH_SIZE", "16")))
+
