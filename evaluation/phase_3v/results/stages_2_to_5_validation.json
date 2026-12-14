@@ -1,0 +1,38 @@
+{
+  "stage2_db_and_lease": {
+    "journal_mode": "wal",
+    "foreign_keys": 1,
+    "busy_timeout_ms": 5000,
+    "lease_renew_owner_ok": true,
+    "lease_renew_stale_rejected": true
+  },
+  "stage3_dedup_scaling": {
+    "n_1000": {
+      "candidate_blocking_ms": 1.69,
+      "candidate_pairs_count": 0,
+      "exact_lookup_100_queries_ms": 0.17,
+      "exact_lookup_per_query_ms": 0.0017
+    },
+    "n_10000": {
+      "candidate_blocking_ms": 54.09,
+      "candidate_pairs_count": 0,
+      "exact_lookup_100_queries_ms": 0.43,
+      "exact_lookup_per_query_ms": 0.0043
+    },
+    "n_50000": {
+      "candidate_blocking_ms": 87.92,
+      "candidate_pairs_count": 0,
+      "exact_lookup_100_queries_ms": 0.49,
+      "exact_lookup_per_query_ms": 0.0049
+    }
+  },
+  "stage4_arrival_order_bge": {
+    "chronological_predicted_events": 12,
+    "reversed_predicted_events": 12,
+    "event_count_delta": 0
+  },
+  "stage5_human_review_csv": {
+    "csv_path": "evaluation/phase_3v/datasets/human_review_sheet.csv",
+    "rows_exported": 219
+  }
+}
