@@ -1,0 +1,8 @@
+{
+  "routing_100_calls_ms": 56.39,
+  "routing_per_call_ms": 0.5639,
+  "quota_reserve_reconcile_100_calls_ms": 105.89,
+  "quota_per_call_ms": 1.0589,
+  "cache_miss_ms": 3.75,
+  "cache_hit_avg_ms": 1.393
+}

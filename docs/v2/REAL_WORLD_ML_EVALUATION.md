@@ -20,3 +20,9 @@
 | `linear_svc_platt` | `0.5662` | **`0.9091`** | **`0.9412`** | **`0.9412`** | **`0.8706`** | **`0.9891`** | **`0.1014`** |
 
 *(Caveat: `heuristic_bootstrap_needs_review` labels align with keyword rules by construction, so `RELEVANCE_SHADOW_MODE=true` must remain active until human review of `manual_review_batch.jsonl` is complete.)*
+
+## 4. Phase 3C Corrected Interpretation & Provisional Review Findings
+- Inspecting the 25-article targeted disagreement batch (`evaluation/phase_3c/datasets/provisional_reviewed_batch.jsonl`, `review_provenance="ai_assisted_headline_review_pending_human"`) yielded `21` `RELEVANT`, `4` `UNCERTAIN`, `0` `IRRELEVANT`.
+- **13 of the 25 articles** were marked `heuristic_relevant=0` by the keyword heuristic despite being provisionally `RELEVANT` (e.g., applied cryptography, biomedical AI, scientific citation verification, large-scale coding agent deployment).
+- Therefore, the `0.8706` Macro F1 reported for `linear_svc_platt` measures **agreement with weak heuristic labels**, NOT human-validated production accuracy.
+- Runtime default remains `RELEVANCE_CLASSIFIER_PROVIDER=mock` and `RELEVANCE_CLASSIFICATION_ENABLED=false` with `RELEVANCE_SHADOW_MODE=true`.
