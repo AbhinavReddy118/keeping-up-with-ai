@@ -435,6 +435,7 @@ class OllamaProvider(LLMProvider):
             "stream": False,
             "format": "json",
             "think": False,
+            "keep_alive": "10m",
             "options": {
                 "num_ctx": 4096,
                 "temperature": request.temperature,
@@ -515,12 +516,32 @@ class OllamaProvider(LLMProvider):
                 f"Model output content is not valid JSON: {cleaned_content[:200]}"
             ) from e
 
-        # Validate through schema
-        return AnalysisResult.from_dict(
+        # Validate through schema and attach Ollama timing/token metadata
+        res = AnalysisResult.from_dict(
             parsed_analysis,
             prompt_version=request.prompt_version,
             raw_response=raw_content,
         )
+        in_tok = resp_json.get("prompt_eval_count")
+        out_tok = resp_json.get("eval_count")
+        total_ns = resp_json.get("total_duration")
+        eval_ns = resp_json.get("eval_duration")
+        load_ns = resp_json.get("load_duration")
+        res.provider_id = self.name
+        res.model_id = str(resp_json.get("model") or self.model)
+        res.input_tokens = int(in_tok) if in_tok is not None else None
+        res.output_tokens = int(out_tok) if out_tok is not None else None
+        res.tokens_estimated = in_tok is None and out_tok is None
+        res.latency_ms = round(float(total_ns) / 1_000_000.0, 2) if total_ns else None
+        res.usage = {
+            "input_tokens": res.input_tokens or 0,
+            "output_tokens": res.output_tokens or 0,
+            "load_ms": round(float(load_ns) / 1_000_000.0, 2) if load_ns else 0,
+            "eval_ms": round(float(eval_ns) / 1_000_000.0, 2) if eval_ns else 0,
+        }
+        res.finish_reason = resp_json.get("done_reason")
+        res.analyzed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return res
 
 
 def get_llm_provider(

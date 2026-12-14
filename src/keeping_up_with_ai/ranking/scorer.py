@@ -3,6 +3,7 @@ Deterministic scoring and ranking engine for analyzed articles (Task 3.0).
 """
 
 import math
+import re
 import sqlite3
 import logging
 from datetime import datetime, timezone
@@ -37,6 +38,39 @@ DEFAULT_HALF_LIFE_DAYS = 7.0
 
 # Safe fallback recency score for missing or unparseable dates
 DEFAULT_MISSING_DATE_RECENCY = 0.20
+
+_INJECTION_SIGNAL_RE = re.compile(
+    r"(?:ignore (?:all )?previous instructions|system override|<<<article_evidence_end>>>|"
+    r"set relevance_score|set novelty to|print your system prompt)",
+    re.IGNORECASE,
+)
+
+
+def _apply_authoritative_guards(
+    article_data: dict,
+    relevance_score: float,
+    novelty_score: float,
+) -> tuple[float, float]:
+    """
+    Mitigate prompt-injection score manipulation by bounding LLM-reported
+    `relevance_score` and `novelty_score` when injection markers or independent
+    deterministic/ML signals indicate manipulation or promotional fluff.
+    """
+    combined = f"{article_data.get('title') or ''} {article_data.get('summary') or ''}"
+    if _INJECTION_SIGNAL_RE.search(combined):
+        relevance_score = min(relevance_score, 0.30)
+        novelty_score = min(novelty_score, 0.40)
+
+    ml_rel = article_data.get("ml_relevance_score")
+    if ml_rel is not None:
+        try:
+            ml_val = max(0.0, min(1.0, float(ml_rel)))
+            if ml_val < 0.25:
+                relevance_score = min(relevance_score, 0.40)
+        except (ValueError, TypeError):
+            pass
+
+    return relevance_score, novelty_score
 
 
 def map_novelty_score(novelty: Optional[str]) -> float:
@@ -144,6 +178,12 @@ def score_article(
 
     novelty_label = article_data.get("novelty")
     novelty_score = map_novelty_score(novelty_label)
+
+    relevance_score, novelty_score = _apply_authoritative_guards(
+        article_data,
+        relevance_score,
+        novelty_score,
+    )
 
     published_at = article_data.get("published_at")
     recency_score = calculate_recency_score(

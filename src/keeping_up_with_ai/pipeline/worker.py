@@ -27,6 +27,7 @@ from keeping_up_with_ai.pipeline.jobs import (
     complete_analysis_job,
     fail_analysis_job,
     recover_expired_leases,
+    renew_analysis_lease,
 )
 from keeping_up_with_ai.pipeline.state import STAGE_NEW
 
@@ -138,11 +139,33 @@ class AnalysisWorker:
             except Exception as laya_exc:
                 logger.warning("[ARTICLE %d] Laya shadow triage failed: %s", aid, laya_exc)
 
-        # 3. LLM analysis (no DB write lock held during HTTP/Ollama call)
+        # 3. LLM analysis with background lease renewal (no DB write lock held during HTTP/Ollama call)
+        stop_renew = threading.Event()
+        renew_interval = max(1.0, self.lease_seconds / 3.0)
+
+        def _renew_loop() -> None:
+            while not stop_renew.wait(renew_interval):
+                try:
+                    ok = renew_analysis_lease(
+                        aid,
+                        worker_id=self.worker_id,
+                        lease_seconds=self.lease_seconds,
+                        db_path=self.db_path,
+                    )
+                    if not ok:
+                        logger.warning("[ARTICLE %d] Lease renewal rejected for worker %s", aid, self.worker_id)
+                        break
+                except Exception as renew_exc:
+                    logger.debug("[ARTICLE %d] Lease renewal error: %s", aid, renew_exc)
+
+        renew_thread = threading.Thread(target=_renew_loop, name=f"lease-{aid}", daemon=True)
+        renew_thread.start()
         try:
             with db_session(self.db_path) as conn:
                 summary = self.batch_processor.process_single_article(fresh_art, conn=conn)
         except Exception as exc:
+            stop_renew.set()
+            renew_thread.join(timeout=1.0)
             resulting_stage = fail_analysis_job(
                 aid,
                 exc,
@@ -158,6 +181,9 @@ class AnalysisWorker:
                 "latency_ms": round((time.monotonic() - t0) * 1000, 1),
                 "error": str(exc),
             }
+        finally:
+            stop_renew.set()
+            renew_thread.join(timeout=1.0)
 
         latency_ms = round((time.monotonic() - t0) * 1000, 1)
         if summary["status"] == "completed":
