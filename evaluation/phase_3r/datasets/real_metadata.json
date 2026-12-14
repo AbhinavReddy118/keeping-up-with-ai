@@ -1,0 +1,21 @@
+{
+  "total_real_articles": 219,
+  "sources": {
+    "OpenAI News": 35,
+    "Google DeepMind Blog": 35,
+    "Google Research Blog": 35,
+    "Microsoft Research": 10,
+    "Hugging Face Blog": 35,
+    "Ollama Releases": 10,
+    "Hugging Face Transformers Releases": 10,
+    "MIT Tech Review AI": 10,
+    "TechCrunch AI": 20,
+    "Hacker News AI": 19
+  },
+  "heuristic_relevant_counts": {
+    "1": 123,
+    "0": 96
+  },
+  "manual_review_batch_count": 0,
+  "label_provenance": "heuristic_bootstrap_needs_review"
+}

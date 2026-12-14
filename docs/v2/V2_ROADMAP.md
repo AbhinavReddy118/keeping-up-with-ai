@@ -1,0 +1,34 @@
+# Keeping Up With AI V2 — Implementation & Learning Roadmap
+
+## Phase 1: Architecture Restructuring & Reliability — COMPLETED (Phases 1A & 1B)
+- **Phase 1A:** Migrated to modular `src/keeping_up_with_ai/` layout, `pyproject.toml`, and deterministic `261/261` test baseline (`PHASE_1_RESTRUCTURING_REPORT.md`).
+- **Phase 1B:** Centralized SQLite (`WAL`, `foreign_keys=ON`, `busy_timeout`), versioned migrations + orphan archival, recoverable FK-safe retention, unified `pipeline/engine.py`, persistent `article_pipeline_state` job queue + background `AnalysisWorker`, explicit `DELIVERY_*` states, and `269/269` passing tests (`PHASE_1B_RELIABILITY_REPORT.md`).
+
+## Phase 2: Intelligent Ingestion & Persistent Deduplication — COMPLETED
+- **Implemented:** Verified source expansion (11 active RSS/Atom feeds), `canonicalization.py`, `fingerprinting.py`, Migration `003` (`duplicate_relations`, indexed fingerprints), candidate-blocked near-duplicate shadow detection, `quality_filter.py`, SSRF-safe `enricher.py`, precompiled `arxiv_selector.py`, `HTTP 429 Retry-After` + jittered backoff, and `285/285` passing tests (`PHASE_2_INGESTION_REPORT.md`).
+
+## Phase 3A: Embeddings & Incremental Event Clustering — COMPLETED (Feature-Flagged)
+- **Implemented:** `embeddings/` (`Mock`, `Tfidf`, lazy `Transformers` CPU providers, `float32` BLOB cache in `article_embeddings`), Migration `004` (`article_embeddings`, `events`, `event_articles`), `events/` (`matching.py` entity conflict guard, `clustering.py` drift-guarded incremental clusterer, `lifecycle.py`), `evaluation/phase_3a/` event-split dataset, and `291/291` passing tests (`PHASE_3A_REPORT.md`).
+- **Pending Approval:** Downloading `all-MiniLM-L6-v2` (~90 MB) / `bge-small-en-v1.5` (~130 MB) weights for live neural benchmark.
+
+## Phase 4: Telegram Delivery & Event-Centric Dashboard
+- **Objectives:** Add consolidated Telegram digest mode (grouped top events vs per-article spam); update FastAPI dashboard to display Events (with linked source articles) and offload sync SQLite calls via `run_in_threadpool`.
+- **Files Affected:** `delivery/telegram.py`, `web/app.py`, `web/queries.py`, `web/templates/*.html`.
+- **Acceptance Criteria:** Digest messages sent with 0 duplicate event alerts; FastAPI event loop non-blocking under concurrent requests.
+- **Effort:** ~3–4 days | **Concepts to Learn:** FastAPI `run_in_threadpool`, Jinja2 UI design, notification idempotency.
+
+## Phase 5: Evaluation & Optimization
+- **Objectives:** Measure end-to-end V2 vs V1 on `phase_0_2_labels.jsonl` + new event-clustering dataset; tune similarity/ranking thresholds with empirical data; profile RAM and latency on CPU.
+- **Files Affected:** `evaluation/*`, `reports/v2_evaluation.md`.
+- **Acceptance Criteria:** All V2 target metrics (`BENCHMARK_PLAN.md`) measured and documented.
+- **Effort:** ~2–3 days | **Concepts to Learn:** Offline evaluation pipelines, ablation testing, memory profiling.
+
+## Phase 6: Production Deployment (HP N150 Ubuntu Server)
+- **Objectives:** Create `systemd` service/timer units (`ollama`, `ai-digest-monitor`, `ai-digest-web`, daily SQLite backup); configure `ufw` + Tailscale/SSH tunnel; test power/network recovery.
+- **Files Affected:** `deploy/systemd/*`, `scripts/*`.
+- **Acceptance Criteria:** Unattended 48h burn-in on Ubuntu 24.04 LTS with automatic restart and verified daily backups.
+- **Effort:** ~2–3 days | **Concepts to Learn:** Linux `systemd`, `journalctl`, `ufw`, SSH tunneling, automated backups.
+
+## Phase 7: Final Release & Documentation
+- **Objectives:** Update `README.md`, architecture docs, and runbooks; merge `develop/v2` → `main` after final sign-off; tag V2.0.0.
+- **Effort:** ~1–2 days.

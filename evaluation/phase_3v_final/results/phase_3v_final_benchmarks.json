@@ -1,0 +1,58 @@
+{
+  "ollama_30_article_eval": {
+    "model": "qwen3:4b",
+    "num_ctx": 4096,
+    "keep_alive": "10m",
+    "total_articles": 30,
+    "schema_valid_passed": 30,
+    "failed": 0,
+    "schema_compliance_rate": 1.0,
+    "cold_first_call_ms": 6977.8,
+    "warm_median_ms": 5243.5,
+    "warm_p95_ms": 7121.3,
+    "median_tokens_per_sec": 44.35,
+    "median_input_tokens": 878,
+    "median_output_tokens": 191,
+    "max_load_ms": 1567.5
+  },
+  "dedup_320_pair_eval": {
+    "total_pairs": 320,
+    "tp": 160,
+    "fp": 0,
+    "fn": 0,
+    "tn": 160,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "event_level_experiment": {
+    "incoming_articles": 78,
+    "unique_events": 34,
+    "individual_mode_llm_calls": 78,
+    "representative_or_event_mode_llm_calls": 34,
+    "measured_llm_call_reduction": 0.5641
+  },
+  "backpressure_scaling": {
+    "n_100": {
+      "inserted": 100,
+      "ingest_ms": 94.26,
+      "worker_completed": 100,
+      "worker_ms_mock": 277.41,
+      "db_size_kb": 420.0
+    },
+    "n_500": {
+      "inserted": 500,
+      "ingest_ms": 1676.0,
+      "worker_completed": 500,
+      "worker_ms_mock": 1263.43,
+      "db_size_kb": 1260.0
+    },
+    "n_1000": {
+      "inserted": 1000,
+      "ingest_ms": 3797.43,
+      "worker_completed": 1000,
+      "worker_ms_mock": 2607.24,
+      "db_size_kb": 2272.0
+    }
+  }
+}

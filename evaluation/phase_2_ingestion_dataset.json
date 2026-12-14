@@ -1,0 +1,90 @@
+{
+  "dataset_version": "2.0",
+  "description": "Synthetic ingestion and deduplication evaluation dataset with separate dev and held_out splits.",
+  "splits": {
+    "dev": [
+      {
+        "id": "dev-1",
+        "category": "tracking_url_duplicate",
+        "base": {"title": "OpenAI Releases GPT-5 Reasoning Model", "link": "https://openai.com/news/gpt-5", "source": "OpenAI News", "summary": "OpenAI today announced GPT-5 with improved reasoning and tool use across coding benchmarks."},
+        "candidate": {"title": "OpenAI Releases GPT-5 Reasoning Model", "link": "https://openai.com/news/gpt-5/?utm_source=hn&utm_medium=social#comments", "source": "Hacker News AI", "summary": "OpenAI today announced GPT-5 with improved reasoning and tool use across coding benchmarks."},
+        "expected_exact_dup": true,
+        "expected_near_dup": true
+      },
+      {
+        "id": "dev-2",
+        "category": "syndicated_headline_variation",
+        "base": {"title": "Google DeepMind Introduces Gemini 3 Pro for Multimodal Coding", "link": "https://deepmind.google/blog/gemini-3-pro", "source": "Google DeepMind Blog", "summary": "Google DeepMind unveiled Gemini 3 Pro with a 2M token context window and native audio-video reasoning."},
+        "candidate": {"title": "Google DeepMind Introduces Gemini 3 Pro for Multimodal Coding!", "link": "https://techcrunch.com/2026/gemini-3-pro-syndicated", "source": "TechCrunch AI", "summary": "Google DeepMind unveiled Gemini 3 Pro today with expanded context and multimodal coding tools."},
+        "expected_exact_dup": false,
+        "expected_near_dup": true
+      },
+      {
+        "id": "dev-3",
+        "category": "independent_same_event_negative",
+        "base": {"title": "OpenAI Launches GPT-5", "link": "https://openai.com/news/gpt-5-launch", "source": "OpenAI News", "summary": "Official announcement of GPT-5 capabilities, safety evaluations, and API availability."},
+        "candidate": {"title": "Independent Benchmarks: Testing GPT-5 on SWE-bench Verified", "link": "https://huggingface.co/blog/gpt-5-eval", "source": "Hugging Face Blog", "summary": "We evaluated GPT-5 on SWE-bench Verified and compared latency and cost against open weights."},
+        "expected_exact_dup": false,
+        "expected_near_dup": false
+      },
+      {
+        "id": "dev-4",
+        "category": "similar_headline_different_event_negative",
+        "base": {"title": "Llama 4 70B Weights Released on Hugging Face", "link": "https://huggingface.co/blog/llama-4-70b", "source": "Hugging Face Blog", "summary": "Meta released Llama 4 70B open weights under a community license."},
+        "candidate": {"title": "Qwen 3 32B Weights Released on Hugging Face", "link": "https://huggingface.co/blog/qwen-3-32b", "source": "Hugging Face Blog", "summary": "Alibaba Qwen team released Qwen 3 32B Apache-2.0 weights for local inference."},
+        "expected_exact_dup": false,
+        "expected_near_dup": false
+      }
+    ],
+    "held_out": [
+      {
+        "id": "hold-1",
+        "category": "identical_url",
+        "base": {"title": "Ollama 0.9.0 Adds Native Structured Outputs", "link": "https://github.com/ollama/ollama/releases/tag/v0.9.0", "source": "Ollama Releases", "summary": "Ollama 0.9.0 introduces JSON schema constrained decoding and lower KV-cache memory usage."},
+        "candidate": {"title": "Ollama 0.9.0 Adds Native Structured Outputs", "link": "https://github.com/ollama/ollama/releases/tag/v0.9.0", "source": "Ollama Releases", "summary": "Ollama 0.9.0 introduces JSON schema constrained decoding and lower KV-cache memory usage."},
+        "expected_exact_dup": true,
+        "expected_near_dup": true
+      },
+      {
+        "id": "hold-2",
+        "category": "tracking_param_and_port",
+        "base": {"title": "MIT Tech Review: Energy Costs of Frontier AI Clusters", "link": "https://www.technologyreview.com/2026/12/01/ai-energy", "source": "MIT Tech Review AI", "summary": "A detailed report examining data center power demand for frontier AI training clusters."},
+        "candidate": {"title": "MIT Tech Review: Energy Costs of Frontier AI Clusters", "link": "https://www.technologyreview.com:443/2026/12/01/ai-energy/?fbclid=abc123", "source": "Hacker News AI", "summary": "A detailed report examining data center power demand for frontier AI training clusters."},
+        "expected_exact_dup": true,
+        "expected_near_dup": true
+      },
+      {
+        "id": "hold-3",
+        "category": "identical_content_different_url",
+        "base": {"title": "Transformers v5.1 Released with FlashAttention-3 Support", "link": "https://github.com/huggingface/transformers/releases/tag/v5.1.0", "source": "Hugging Face Transformers Releases", "summary": "Transformers v5.1 adds native FlashAttention-3 kernels, quantized KV cache support, and faster tokenization."},
+        "candidate": {"title": "Transformers v5.1 Released with FlashAttention-3 Support", "link": "https://huggingface.co/blog/transformers-v5-1", "source": "Hugging Face Blog", "summary": "Transformers v5.1 adds native FlashAttention-3 kernels, quantized KV cache support, and faster tokenization."},
+        "expected_exact_dup": true,
+        "expected_near_dup": true
+      },
+      {
+        "id": "hold-4",
+        "category": "syndicated_modified_headline",
+        "base": {"title": "Microsoft Research Unveils BitNet 1.58-bit Inference Engine", "link": "https://www.microsoft.com/en-us/research/blog/bitnet-engine", "source": "Microsoft Research", "summary": "Microsoft Research published an open-source CPU inference kernel for 1.58-bit ternary LLMs."},
+        "candidate": {"title": "Microsoft Research Unveils BitNet 1.58-bit Inference Engine for CPUs", "link": "https://techcrunch.com/2026/12/bitnet-cpu", "source": "TechCrunch AI", "summary": "Microsoft Research has released a fast CPU kernel for ternary 1.58-bit models."},
+        "expected_exact_dup": false,
+        "expected_near_dup": true
+      },
+      {
+        "id": "hold-5",
+        "category": "independent_same_event_negative",
+        "base": {"title": "Anthropic Introduces Claude 4 Sonnet", "link": "https://www.anthropic.com/news/claude-4-sonnet", "source": "TechCrunch AI", "summary": "Anthropic announced Claude 4 Sonnet with extended thinking and computer use improvements."},
+        "candidate": {"title": "How Developers Are Migrating Agent Workflows to Claude 4", "link": "https://www.technologyreview.com/2026/claude-4-agents", "source": "MIT Tech Review AI", "summary": "Engineering teams share latency trade-offs and prompt caching lessons from migrating to Claude 4."},
+        "expected_exact_dup": false,
+        "expected_near_dup": false
+      },
+      {
+        "id": "hold-6",
+        "category": "similar_headline_different_event_negative",
+        "base": {"title": "AI Regulation Act Takes Effect in Europe", "link": "https://techcrunch.com/2026/eu-ai-act", "source": "TechCrunch AI", "summary": "European regulators begin enforcing transparency rules for foundation model providers."},
+        "candidate": {"title": "AI Regulation Bill Introduced in California Senate", "link": "https://www.technologyreview.com/2026/ca-ai-bill", "source": "MIT Tech Review AI", "summary": "California lawmakers proposed new safety reporting requirements for frontier compute clusters."},
+        "expected_exact_dup": false,
+        "expected_near_dup": false
+      }
+    ]
+  }
+}

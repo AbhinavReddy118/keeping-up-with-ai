@@ -1,0 +1,241 @@
+{
+  "total_real_articles": 219,
+  "splits": {
+    "train": 131,
+    "validation": 44,
+    "test": 44
+  },
+  "label_provenance": "heuristic_bootstrap_needs_review",
+  "synthetic_model_on_real_219": {
+    "accuracy": 0.5297,
+    "balanced_accuracy": 0.5013,
+    "precision": 0.5625,
+    "recall": 0.7317,
+    "f1": 0.636,
+    "macro_f1": 0.4858,
+    "confusion_matrix": {
+      "tn": 26,
+      "fp": 70,
+      "fn": 33,
+      "tp": 90
+    },
+    "pr_auc": 0.5853,
+    "brier_score": 0.3435,
+    "ece": 0.3064
+  },
+  "manual_review_batch_exported": 25,
+  "sample_disagreements": [
+    {
+      "id": "real_c530ccf18939",
+      "title": "Introducing GPT\u20106.3 Astra",
+      "source": "OpenAI News",
+      "heuristic_relevant": 1,
+      "synthetic_pred": 0,
+      "synthetic_prob": 0.4289,
+      "label_provenance": "heuristic_bootstrap_needs_review"
+    },
+    {
+      "id": "real_e81222d19300",
+      "title": "How Mozilla used GPT-6 Cyber to find 146 Firefox bugs",
+      "source": "OpenAI News",
+      "heuristic_relevant": 1,
+      "synthetic_pred": 0,
+      "synthetic_prob": 0.2874,
+      "label_provenance": "heuristic_bootstrap_needs_review"
+    },
+    {
+      "id": "real_41662e5aecd5",
+      "title": "Investing in San Francisco",
+      "source": "OpenAI News",
+      "heuristic_relevant": 0,
+      "synthetic_pred": 1,
+      "synthetic_prob": 0.7977,
+      "label_provenance": "heuristic_bootstrap_needs_review"
+    },
+    {
+      "id": "real_cf030aa2cfc2",
+      "title": "Honoring human rights defenders",
+      "source": "OpenAI News",
+      "heuristic_relevant": 1,
+      "synthetic_pred": 1,
+      "synthetic_prob": 0.6336,
+      "label_provenance": "heuristic_bootstrap_needs_review"
+    },
+    {
+      "id": "real_262bf506e3e1",
+      "title": "Additional privacy information for Australian users",
+      "source": "OpenAI News",
+      "heuristic_relevant": 0,
+      "synthetic_pred": 1,
+      "synthetic_prob": 0.7996,
+      "label_provenance": "heuristic_bootstrap_needs_review"
+    },
+    {
+      "id": "real_d07834eb3d56",
+      "title": "How much water and electricity does AI use?",
+      "source": "OpenAI News",
+      "heuristic_relevant": 1,
+      "synthetic_pred": 0,
+      "synthetic_prob": 0.2674,
+      "label_provenance": "heuristic_bootstrap_needs_review"
+    },
+    {
+      "id": "real_ed1489c8631c",
+      "title": "Scaling a coordinated response to critical vulnerabilities",
+      "source": "OpenAI News",
+      "heuristic_relevant": 0,
+      "synthetic_pred": 1,
+      "synthetic_prob": 0.8634,
+      "label_provenance": "heuristic_bootstrap_needs_review"
+    },
+    {
+      "id": "real_9d9823e93f22",
+      "title": "Millennium expands access to OpenAI models and expertise",
+      "source": "OpenAI News",
+      "heuristic_relevant": 0,
+      "synthetic_pred": 1,
+      "synthetic_prob": 0.5741,
+      "label_provenance": "heuristic_bootstrap_needs_review"
+    }
+  ],
+  "real_baselines": {
+    "keyword_rule_test": {
+      "accuracy": 1.0,
+      "balanced_accuracy": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "macro_f1": 1.0,
+      "confusion_matrix": {
+        "tn": 10,
+        "fp": 0,
+        "fn": 0,
+        "tp": 34
+      }
+    },
+    "combined_rule_test": {
+      "accuracy": 1.0,
+      "balanced_accuracy": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "macro_f1": 1.0,
+      "confusion_matrix": {
+        "tn": 10,
+        "fp": 0,
+        "fn": 0,
+        "tp": 34
+      }
+    }
+  },
+  "real_ml_models": {
+    "multinomial_nb": {
+      "validation": {
+        "accuracy": 0.4545,
+        "balanced_accuracy": 0.4758,
+        "precision": 0.4138,
+        "recall": 0.6316,
+        "f1": 0.5,
+        "macro_f1": 0.45,
+        "confusion_matrix": {
+          "tn": 8,
+          "fp": 17,
+          "fn": 7,
+          "tp": 12
+        },
+        "pr_auc": 0.4957,
+        "brier_score": 0.3062,
+        "ece": 0.2839
+      },
+      "test": {
+        "accuracy": 0.8636,
+        "balanced_accuracy": 0.7706,
+        "precision": 0.8889,
+        "recall": 0.9412,
+        "f1": 0.9143,
+        "macro_f1": 0.7905,
+        "confusion_matrix": {
+          "tn": 6,
+          "fp": 4,
+          "fn": 2,
+          "tp": 32
+        },
+        "pr_auc": 0.9754,
+        "brier_score": 0.1113,
+        "ece": 0.1147
+      }
+    },
+    "logistic_regression_c2": {
+      "validation": {
+        "accuracy": 0.5909,
+        "balanced_accuracy": 0.6211,
+        "precision": 0.5161,
+        "recall": 0.8421,
+        "f1": 0.64,
+        "macro_f1": 0.5832,
+        "confusion_matrix": {
+          "tn": 10,
+          "fp": 15,
+          "fn": 3,
+          "tp": 16
+        },
+        "pr_auc": 0.6626,
+        "brier_score": 0.268,
+        "ece": 0.2251
+      },
+      "test": {
+        "accuracy": 0.8864,
+        "balanced_accuracy": 0.8206,
+        "precision": 0.9143,
+        "recall": 0.9412,
+        "f1": 0.9275,
+        "macro_f1": 0.8322,
+        "confusion_matrix": {
+          "tn": 7,
+          "fp": 3,
+          "fn": 2,
+          "tp": 32
+        },
+        "pr_auc": 0.9815,
+        "brier_score": 0.1288,
+        "ece": 0.1933
+      }
+    },
+    "linear_svc_platt": {
+      "validation": {
+        "accuracy": 0.5682,
+        "balanced_accuracy": 0.5884,
+        "precision": 0.5,
+        "recall": 0.7368,
+        "f1": 0.5957,
+        "macro_f1": 0.5662,
+        "confusion_matrix": {
+          "tn": 11,
+          "fp": 14,
+          "fn": 5,
+          "tp": 14
+        },
+        "pr_auc": 0.6883,
+        "brier_score": 0.2624,
+        "ece": 0.2215
+      },
+      "test": {
+        "accuracy": 0.9091,
+        "balanced_accuracy": 0.8706,
+        "precision": 0.9412,
+        "recall": 0.9412,
+        "f1": 0.9412,
+        "macro_f1": 0.8706,
+        "confusion_matrix": {
+          "tn": 8,
+          "fp": 2,
+          "fn": 2,
+          "tp": 32
+        },
+        "pr_auc": 0.9891,
+        "brier_score": 0.1014,
+        "ece": 0.2015
+      }
+    }
+  }
+}

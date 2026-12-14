@@ -1,0 +1,39 @@
+{
+  "total_reviewed": 25,
+  "review_provenance": "ai_assisted_headline_review_pending_human",
+  "proposed_relevance_counts": {
+    "RELEVANT": 21,
+    "UNCERTAIN": 4
+  },
+  "proposed_importance_counts": {
+    "HIGH": 8,
+    "LOW": 4,
+    "UNKNOWN": 3,
+    "MEDIUM": 10
+  },
+  "heuristic_relevant_counts_in_batch": {
+    "1": 9,
+    "0": 16
+  },
+  "synthetic_pred_counts_in_batch": {
+    "0": 9,
+    "1": 16
+  },
+  "heuristic_incorrectly_excluded_count": 13,
+  "heuristic_incorrectly_excluded_ids": [
+    "real_262bf506e3e1",
+    "real_9d9823e93f22",
+    "real_4f74d0be6288",
+    "real_4cb875fa8c03",
+    "real_29451cfad35c",
+    "real_a435f3dde9cf",
+    "real_7758c04a6293",
+    "real_89a905d5eae9",
+    "real_b0689cf87ab5",
+    "real_a66c1182f978",
+    "real_a65a484546ff",
+    "real_8a3a6b050a30",
+    "real_616293296550"
+  ],
+  "note": "Targeted disagreement batch (not a random population sample). Do not convert UNCERTAIN into IRRELEVANT."
+}
