@@ -34,3 +34,9 @@
 
 - **Offline / Zero-Download Default:** `TfidfEmbeddingProvider` + `IncrementalEventClusterer` achieves `1.000` precision (`0` false merges) at `3.77 ms/article`.
 - **Next Prerequisite (Upon User Approval):** Download `sentence-transformers/all-MiniLM-L6-v2` (~90 MB) or `BAAI/bge-small-en-v1.5` (~130 MB) and re-run `TransformersEmbeddingProvider` (`local_files_only=True`) to benchmark neural recall on paraphrased multi-source news.
+
+## Phase 3R Neural CPU Benchmark Update (2026-12-14)
+With user approval, all three candidate models were downloaded to `~/.cache/huggingface/hub` (`trust_remote_code=False`, verified offline with `local_files_only=True`) and benchmarked on Phase 3A `dev` and `held_out` via `evaluation/phase_3r/benchmark_neural_embeddings.py`:
+- **`BAAI/bge-small-en-v1.5`** (CLS pooling, `th=0.80`): Dev F1 `0.9818` (`ARI=0.9810`), Held-out F1 `1.0000` (`ARI=1.0000`), `7.61 ms/art` median, `256.37 MB` disk (**Selected**).
+- **`sentence-transformers/all-MiniLM-L6-v2`** (mean pooling, `th=0.55`): Dev F1 `0.9558`, Held-out F1 `1.0000`, `5.12 ms/art` median, `174.65 MB` disk.
+- **`intfloat/e5-small-v2`** (`"passage: "` + mean pooling, `th=0.55`): Dev F1 `0.8852`, Held-out F1 `0.9796` (`ARI=0.7116`, over-merged).
