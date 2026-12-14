@@ -436,6 +436,7 @@ class OllamaProvider(LLMProvider):
             "format": "json",
             "think": False,
             "options": {
+                "num_ctx": 4096,
                 "temperature": request.temperature,
                 "num_predict": min(request.max_tokens or 800, 1000),
             },

@@ -220,6 +220,34 @@ def complete_analysis_job(
         return cur.rowcount > 0
 
 
+def renew_analysis_lease(
+    article_id: int,
+    *,
+    worker_id: str,
+    lease_seconds: int = 300,
+    conn: Optional[sqlite3.Connection] = None,
+    db_path: str | Path | None = None,
+) -> bool:
+    """
+    Extend `lease_expires_at` for an active `ANALYZING` job owned by `worker_id`.
+    Returns False if the job was reclaimed by another worker (stale-worker fencing).
+    """
+    lease_until = (datetime.now(timezone.utc) + timedelta(seconds=max(30, lease_seconds))).strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+    sql = """
+        UPDATE article_pipeline_state
+        SET lease_expires_at = ?,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE article_id = ? AND stage = ? AND claimed_by = ?
+    """
+    params = (lease_until, article_id, STAGE_ANALYZING, worker_id)
+    if conn is not None:
+        return conn.execute(sql, params).rowcount > 0
+    with db_session(db_path) as own_conn:
+        return own_conn.execute(sql, params).rowcount > 0
+
+
 def fail_analysis_job(
     article_id: int,
     error: Exception | str,
