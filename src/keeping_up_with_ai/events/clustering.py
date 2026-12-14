@@ -176,7 +176,8 @@ class IncrementalEventClusterer:
 
         # 3. Atomic assignment or singleton event creation
         with db_session(self.db_path) as w_conn:
-            # Re-check idempotency inside write transaction
+            w_conn.execute("BEGIN IMMEDIATE")
+            # Re-check idempotency inside immediate write lock
             dup = w_conn.execute(
                 "SELECT event_id FROM event_articles WHERE article_id = ?",
                 (aid,),

@@ -229,10 +229,14 @@ class TransformersEmbeddingProvider(EmbeddingProvider):
             )
             with torch.inference_mode():
                 outputs = self._model(**encoded)
-                mask = encoded["attention_mask"].unsqueeze(-1).expand(outputs.last_hidden_state.size()).float()
-                summed = torch.sum(outputs.last_hidden_state * mask, dim=1)
-                counts = torch.clamp(mask.sum(dim=1), min=1e-9)
-                pooled = summed / counts
+                if "bge-" in self._model_name.lower():
+                    # BGE models use CLS token pooling per official model card
+                    pooled = outputs.last_hidden_state[:, 0]
+                else:
+                    mask = encoded["attention_mask"].unsqueeze(-1).expand(outputs.last_hidden_state.size()).float()
+                    summed = torch.sum(outputs.last_hidden_state * mask, dim=1)
+                    counts = torch.clamp(mask.sum(dim=1), min=1e-9)
+                    pooled = summed / counts
                 vecs = pooled.cpu().numpy().astype(np.float32)
         except Exception as exc:
             raise EmbeddingError(f"Embedding inference failed: {exc}") from exc
