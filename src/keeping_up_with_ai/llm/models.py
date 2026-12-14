@@ -42,6 +42,7 @@ class AnalysisRequest:
     model: str = "mock-model"
     temperature: float = 0.0
     max_tokens: int = 1000
+    privacy_level: str = "public"  # "public" | "private"
 
     def __post_init__(self):
         if not self.title or not self.title.strip():
@@ -72,6 +73,15 @@ class AnalysisResult:
     diagnostics: list[str] = field(default_factory=list)
     usage: Optional[dict[str, int]] = None
     latency_ms: Optional[float] = None
+    provider_id: Optional[str] = None
+    model_id: Optional[str] = None
+    model_revision: Optional[str] = None
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    tokens_estimated: bool = False
+    request_id: Optional[str] = None
+    finish_reason: Optional[str] = None
+    analyzed_at: Optional[str] = None
 
     def __post_init__(self):
         # 1. Validate relevance_score

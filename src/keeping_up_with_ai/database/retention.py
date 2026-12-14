@@ -278,6 +278,8 @@ def prune_articles(db_path=None, archive_path=None, days: int | None = None) -> 
                     """,
                     (eid, eid),
                 )
+            main.execute("DELETE FROM inference_cache WHERE article_id = ?", (aid,))
+            main.execute("DELETE FROM inference_attempts WHERE article_id = ?", (aid,))
             main.execute("DELETE FROM user_feedback WHERE article_id = ?", (aid,))
             main.execute("DELETE FROM inference_decisions WHERE article_id = ?", (aid,))
             main.execute("DELETE FROM article_relevance WHERE article_id = ?", (aid,))

@@ -3,15 +3,20 @@ Provider abstraction and implementations for LLM article analysis.
 """
 
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 import json
 import logging
 import re
+import time
 import urllib.request
 import urllib.error
 from typing import Optional
 from keeping_up_with_ai.llm.models import AnalysisRequest, AnalysisResult
 from keeping_up_with_ai.llm.exceptions import (
     LLMConfigurationError,
+    LLMContextLengthError,
+    LLMDailyQuotaExceededError,
+    LLMPrivacyError,
     LLMProviderUnavailableError,
     LLMTimeoutError,
     LLMRateLimitError,
@@ -19,6 +24,7 @@ from keeping_up_with_ai.llm.exceptions import (
     LLMSchemaValidationError,
 )
 from keeping_up_with_ai.llm.prompts import ANALYSIS_PROMPT_VERSION, SYSTEM_PROMPT, build_analysis_prompt
+from keeping_up_with_ai.llm.registry import redact_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -159,11 +165,16 @@ class MockLLMProvider(LLMProvider):
             "confidence": 0.95,
         }
 
-        return AnalysisResult.from_dict(
+        res = AnalysisResult.from_dict(
             mock_data,
             prompt_version=request.prompt_version,
             raw_response=json.dumps(mock_data),
         )
+        res.provider_id = self.name
+        res.model_id = request.model or "mock-model"
+        res.tokens_estimated = True
+        res.analyzed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return res
 
 
 VALID_OPENAI_MODEL_PREFIXES = (
@@ -225,6 +236,9 @@ class OpenAICompatibleProvider(LLMProvider):
         """
         Execute live HTTP request to chat completions endpoint with structured JSON enforcement.
         """
+        if getattr(request, "privacy_level", "public") == "private":
+            raise LLMPrivacyError(f"Cloud provider '{self.name}' cannot process private payloads.")
+        t0 = time.perf_counter()
         user_prompt = build_analysis_prompt(
             title=request.title,
             source=request.source,
@@ -264,17 +278,41 @@ class OpenAICompatibleProvider(LLMProvider):
                 resp_text = resp_bytes.decode("utf-8")
 
         except urllib.error.HTTPError as e:
+            body_snippet = ""
+            try:
+                body_snippet = e.read().decode("utf-8", errors="ignore")[:300]
+            except Exception:
+                pass
+            safe_body = redact_secrets(body_snippet, [self._api_key])
+
             # Mask credentials completely; never leak API keys in logs or exceptions
             if e.code in (401, 403):
                 logger.error(f"Authentication failed with {self.name} API (HTTP {e.code}).")
                 raise LLMConfigurationError(
-                    f"Authentication failed with {self.name} API (HTTP {e.code}). Please verify LLM_API_KEY."
+                    f"Authentication failed with {self.name} API (HTTP {e.code}). Please verify API key."
                 ) from e
             elif e.code == 429:
+                retry_after = None
+                try:
+                    ra_raw = e.headers.get("Retry-After") if e.headers else None
+                    if ra_raw is not None:
+                        retry_after = float(ra_raw)
+                except (ValueError, TypeError):
+                    retry_after = None
                 logger.error(f"{self.name} API rate limit or quota exceeded (HTTP 429).")
+                if any(tok in safe_body.lower() for tok in ("per day", "daily", "rpd", "tpd")):
+                    raise LLMDailyQuotaExceededError(
+                        f"{self.name} daily quota exceeded (HTTP 429).",
+                        retry_after_seconds=retry_after,
+                    ) from e
                 raise LLMRateLimitError(
-                    f"{self.name} API rate limit or quota exceeded (HTTP 429)."
+                    f"{self.name} API rate limit or quota exceeded (HTTP 429).",
+                    retry_after_seconds=retry_after,
                 ) from e
+            elif e.code in (400, 413) and any(
+                tok in safe_body.lower() for tok in ("context length", "maximum context", "too many tokens")
+            ):
+                raise LLMContextLengthError(f"{self.name} context length exceeded: {safe_body}") from e
             elif e.code in (500, 502, 503, 504):
                 logger.error(f"{self.name} API server error (HTTP {e.code}).")
                 raise LLMProviderUnavailableError(
@@ -283,7 +321,7 @@ class OpenAICompatibleProvider(LLMProvider):
             else:
                 logger.error(f"{self.name} API HTTP error: {e.code}")
                 raise LLMProviderUnavailableError(
-                    f"{self.name} API returned HTTP error {e.code}: {e.reason}"
+                    f"{self.name} API returned HTTP error {e.code}: {redact_secrets(str(e.reason), [self._api_key])}"
                 ) from e
 
         except (urllib.error.URLError, TimeoutError) as e:
@@ -319,20 +357,40 @@ class OpenAICompatibleProvider(LLMProvider):
         if not raw_content or not isinstance(raw_content, str):
             raise LLMMalformedResponseError(f"{self.name} response missing message content.")
 
+        # Strip optional markdown code fences before parsing
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content.strip(), flags=re.IGNORECASE).strip()
+
         # Parse extracted JSON content
         try:
-            parsed_analysis = json.loads(raw_content.strip())
+            parsed_analysis = json.loads(cleaned)
         except json.JSONDecodeError as e:
             raise LLMMalformedResponseError(
                 f"Model output content is not valid JSON: {raw_content[:200]}"
             ) from e
 
-        # Validate through schema
-        return AnalysisResult.from_dict(
+        # Validate through schema and attach normalized metadata
+        res = AnalysisResult.from_dict(
             parsed_analysis,
             prompt_version=request.prompt_version,
             raw_response=raw_content,
         )
+        usage_obj = resp_json.get("usage") if isinstance(resp_json.get("usage"), dict) else {}
+        in_tok = usage_obj.get("prompt_tokens")
+        out_tok = usage_obj.get("completion_tokens")
+        res.provider_id = self.name
+        res.model_id = str(resp_json.get("model") or self.model)
+        res.input_tokens = int(in_tok) if in_tok is not None else None
+        res.output_tokens = int(out_tok) if out_tok is not None else None
+        res.tokens_estimated = in_tok is None and out_tok is None
+        res.usage = {
+            "input_tokens": res.input_tokens or 0,
+            "output_tokens": res.output_tokens or 0,
+        }
+        res.latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        res.request_id = resp_json.get("id")
+        res.finish_reason = choices[0].get("finish_reason")
+        res.analyzed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return res
 
 
 class OllamaProvider(LLMProvider):
@@ -500,6 +558,12 @@ def get_llm_provider(
     if selected == "mock":
         return MockLLMProvider(**kwargs)
 
+    if selected == "routed":
+        from keeping_up_with_ai.llm.registry import build_default_provider_registry
+        from keeping_up_with_ai.llm.routed_provider import RoutedLLMProvider
+
+        return RoutedLLMProvider(build_default_provider_registry(), db_path=kwargs.get("db_path"))
+
     if selected == "ollama":
         if model is not None:
             resolved_model = model.strip()
@@ -525,43 +589,29 @@ def get_llm_provider(
             provider_name=selected,
         )
 
-    if selected in {"openai", "openrouter", "openai_compatible"}:
-        resolved_key = (api_key if api_key is not None else env_api_key or "").strip()
+    if selected in {"openai", "openrouter", "openai_compatible", "groq", "gemini"}:
+        env_var_map = {
+            "groq": ("GROQ_API_KEY", "https://api.groq.com/openai/v1", "openai/gpt-oss-120b"),
+            "gemini": ("GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
+            "openrouter": ("OPENROUTER_API_KEY", "https://openrouter.ai/api/v1", "meta-llama/llama-3.3-70b-instruct:free"),
+            "openai": ("LLM_API_KEY", "https://api.openai.com/v1", "gpt-4o-mini"),
+            "openai_compatible": ("LLM_API_KEY", "https://api.openai.com/v1", "gpt-4o-mini"),
+        }
+        key_env, default_base, default_model = env_var_map[selected]
+        resolved_key = (api_key if api_key is not None else (os.getenv(key_env, "") or env_api_key or "")).strip()
         if not resolved_key:
             raise LLMConfigurationError(
-                f"LLM_API_KEY is required for provider '{selected}'. "
-                "Please configure LLM_API_KEY in your .env file or environment."
+                f"{key_env} or LLM_API_KEY is required for provider '{selected}'."
             )
 
-        # Provider-specific defaults
-        if selected == "openrouter":
-            if base_url is not None:
-                resolved_base = base_url.strip()
-            elif active_provider.strip().lower() == "openrouter" and env_base_url:
-                resolved_base = env_base_url.strip()
-            else:
-                resolved_base = "https://openrouter.ai/api/v1"
+        resolved_base = (base_url if base_url is not None else (env_base_url if active_provider.strip().lower() == selected and env_base_url else default_base)).strip()
+        resolved_model = (model if model is not None else (env_model if active_provider.strip().lower() == selected and env_model else default_model)).strip()
 
-            if model is not None:
-                resolved_model = model.strip()
-            elif active_provider.strip().lower() == "openrouter" and env_model:
-                resolved_model = env_model.strip()
-            else:
-                resolved_model = "openai/gpt-4o-mini"
-        else:
-            if base_url is not None:
-                resolved_base = base_url.strip()
-            elif active_provider.strip().lower() in {"openai", "openai_compatible"} and env_base_url:
-                resolved_base = env_base_url.strip()
-            else:
-                resolved_base = "https://api.openai.com/v1"
-
-            if model is not None:
-                resolved_model = model.strip()
-            elif active_provider.strip().lower() in {"openai", "openai_compatible"} and env_model:
-                resolved_model = env_model.strip()
-            else:
-                resolved_model = "gpt-4o-mini"
+        if selected == "openrouter" and os.getenv("LLM_ZERO_COST_ONLY", "true").strip().lower() in {"1", "true", "yes", "on"}:
+            if not resolved_model.endswith(":free"):
+                raise LLMConfigurationError(
+                    f"OpenRouter model '{resolved_model}' must end with ':free' under LLM_ZERO_COST_ONLY=true."
+                )
 
         return OpenAICompatibleProvider(
             api_key=resolved_key,

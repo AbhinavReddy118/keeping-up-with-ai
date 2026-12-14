@@ -348,12 +348,94 @@ def _migration_005_relevance_and_selective_inference(conn: sqlite3.Connection) -
     conn.execute("CREATE INDEX IF NOT EXISTS idx_user_feedback_aid ON user_feedback(article_id)")
 
 
+def _migration_006_llm_routing_quota_and_cache(conn: sqlite3.Connection) -> None:
+    """Add `provider_usage`, `provider_health`, `inference_attempts`, and `inference_cache`."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS provider_usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider_id TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            window_type TEXT NOT NULL,
+            window_key TEXT NOT NULL,
+            reserved_requests INTEGER NOT NULL DEFAULT 0,
+            completed_requests INTEGER NOT NULL DEFAULT 0,
+            reserved_tokens INTEGER NOT NULL DEFAULT 0,
+            actual_tokens INTEGER NOT NULL DEFAULT 0,
+            unknown_usage_count INTEGER NOT NULL DEFAULT 0,
+            exhausted INTEGER NOT NULL DEFAULT 0,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(provider_id, model_id, window_type, window_key)
+        )
+        """
+    )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS provider_health (
+            provider_id TEXT PRIMARY KEY,
+            circuit_state TEXT NOT NULL DEFAULT 'CLOSED',
+            consecutive_failures INTEGER NOT NULL DEFAULT 0,
+            cooldown_until TEXT,
+            last_error_type TEXT,
+            last_error_message TEXT,
+            last_success_at TEXT,
+            avg_latency_ms REAL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS inference_attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            article_id INTEGER,
+            provider_id TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            routing_reason TEXT NOT NULL,
+            status TEXT NOT NULL,
+            input_tokens INTEGER,
+            output_tokens INTEGER,
+            tokens_estimated INTEGER NOT NULL DEFAULT 0,
+            latency_ms REAL,
+            error_type TEXT,
+            error_message TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_inference_attempts_aid ON inference_attempts(article_id)")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS inference_cache (
+            cache_key TEXT PRIMARY KEY,
+            article_id INTEGER,
+            evidence_fingerprint TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            prompt_version TEXT NOT NULL,
+            schema_version TEXT NOT NULL,
+            provider_id TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_inference_cache_aid ON inference_cache(article_id)")
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_pipeline_queue_and_delivery_columns", _migration_001_queue_and_delivery_columns),
     (2, "002_orphan_audit_and_fk_repair", _migration_002_orphan_audit_and_fk_repair),
     (3, "003_ingestion_dedup_and_provenance", _migration_003_ingestion_dedup_and_provenance),
     (4, "004_embeddings_and_events", _migration_004_embeddings_and_events),
     (5, "005_relevance_and_selective_inference", _migration_005_relevance_and_selective_inference),
+    (6, "006_llm_routing_quota_and_cache", _migration_006_llm_routing_quota_and_cache),
 ]
 
 

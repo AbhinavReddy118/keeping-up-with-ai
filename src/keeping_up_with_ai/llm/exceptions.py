@@ -25,6 +25,24 @@ class LLMTimeoutError(LLMError):
 
 class LLMRateLimitError(LLMError):
     """Raised when provider rate limits or quotas are exceeded."""
+
+    def __init__(self, message: str = "", *, retry_after_seconds: float | None = None):
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+class LLMDailyQuotaExceededError(LLMRateLimitError):
+    """Raised when daily or monthly quota is exhausted (should not hammer retries)."""
+    pass
+
+
+class LLMContextLengthError(LLMError):
+    """Raised when input exceeds provider context window."""
+    pass
+
+
+class LLMPrivacyError(LLMConfigurationError):
+    """Raised when private data is routed to a cloud provider restricted to public metadata."""
     pass
 
 
