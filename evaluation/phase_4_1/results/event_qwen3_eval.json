@@ -1,0 +1,14 @@
+{
+  "model": "qwen3:4b",
+  "initial_articles": 6,
+  "clustered_events": 5,
+  "observed_llm_call_reduction": 0.1667,
+  "schema_valid_passed": 5,
+  "failed": 0,
+  "schema_compliance_rate": 1.0,
+  "median_latency_ms": 5508.2,
+  "p95_latency_ms": 7108.7,
+  "unchanged_cache_hit": true,
+  "post_join_stage_before_reanalysis": "STALE",
+  "reanalysis_processed": 1
+}
