@@ -429,6 +429,69 @@ def _migration_006_llm_routing_quota_and_cache(conn: sqlite3.Connection) -> None
     conn.execute("CREATE INDEX IF NOT EXISTS idx_inference_cache_aid ON inference_cache(article_id)")
 
 
+def _migration_007_event_intelligence(conn: sqlite3.Connection) -> None:
+    """Add `event_analysis`, `event_deliveries`, and `user_preferences` for Phase 4."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS event_analysis (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL UNIQUE,
+            representative_article_id INTEGER,
+            evidence_fingerprint TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'completed',
+            summary TEXT NOT NULL,
+            why_it_matters TEXT,
+            key_points_json TEXT NOT NULL DEFAULT '[]',
+            topics_json TEXT NOT NULL DEFAULT '[]',
+            technologies_json TEXT NOT NULL DEFAULT '[]',
+            models_json TEXT NOT NULL DEFAULT '[]',
+            event_type TEXT NOT NULL DEFAULT 'unknown',
+            novelty TEXT NOT NULL DEFAULT 'unknown',
+            importance_score REAL NOT NULL DEFAULT 0.5,
+            provider_id TEXT,
+            model_id TEXT,
+            prompt_version TEXT,
+            analyzed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE,
+            FOREIGN KEY(representative_article_id) REFERENCES articles(id) ON DELETE SET NULL
+        )
+        """
+    )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS event_deliveries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL,
+            channel TEXT NOT NULL DEFAULT 'telegram',
+            score REAL,
+            status TEXT NOT NULL,
+            message_preview TEXT,
+            error_message TEXT,
+            sent_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(event_id, channel),
+            FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_event_deliveries_status ON event_deliveries(status)")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_preferences (
+            id INTEGER PRIMARY KEY CHECK(id = 1),
+            preferred_topics_json TEXT NOT NULL DEFAULT '[]',
+            min_importance_score REAL NOT NULL DEFAULT 0.6,
+            digest_max_events INTEGER NOT NULL DEFAULT 5,
+            digest_enabled INTEGER NOT NULL DEFAULT 1,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_pipeline_queue_and_delivery_columns", _migration_001_queue_and_delivery_columns),
     (2, "002_orphan_audit_and_fk_repair", _migration_002_orphan_audit_and_fk_repair),
@@ -436,6 +499,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (4, "004_embeddings_and_events", _migration_004_embeddings_and_events),
     (5, "005_relevance_and_selective_inference", _migration_005_relevance_and_selective_inference),
     (6, "006_llm_routing_quota_and_cache", _migration_006_llm_routing_quota_and_cache),
+    (7, "007_event_intelligence", _migration_007_event_intelligence),
 ]
 
 
