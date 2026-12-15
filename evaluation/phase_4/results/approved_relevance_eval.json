@@ -1,0 +1,174 @@
+{
+  "total_approved": 219,
+  "label_provenance": "owner_approved_ai_assisted",
+  "relevance_distribution": {
+    "RELEVANT": 190,
+    "IRRELEVANT": 7,
+    "UNCERTAIN": 22
+  },
+  "importance_distribution": {
+    "HIGH": 82,
+    "LOW": 45,
+    "MEDIUM": 70,
+    "UNKNOWN": 22
+  },
+  "decided_binary_splits": {
+    "train": {
+      "1": 114,
+      "0": 4
+    },
+    "validation": {
+      "1": 38,
+      "0": 1
+    },
+    "test": {
+      "1": 38,
+      "0": 2
+    }
+  },
+  "baselines": {
+    "majority_test": {
+      "accuracy": 0.95,
+      "balanced_accuracy": 0.5,
+      "precision": 0.95,
+      "recall": 1.0,
+      "f1": 0.9744,
+      "macro_f1": 0.4872,
+      "confusion_matrix": {
+        "tn": 0,
+        "fp": 2,
+        "fn": 0,
+        "tp": 38
+      }
+    },
+    "keyword_test": {
+      "accuracy": 0.575,
+      "balanced_accuracy": 0.5395,
+      "precision": 0.9565,
+      "recall": 0.5789,
+      "f1": 0.7213,
+      "macro_f1": 0.4133,
+      "confusion_matrix": {
+        "tn": 1,
+        "fp": 1,
+        "fn": 16,
+        "tp": 22
+      }
+    }
+  },
+  "ml_models": {
+    "multinomial_nb": {
+      "validation": {
+        "accuracy": 0.9744,
+        "balanced_accuracy": 0.5,
+        "precision": 0.9744,
+        "recall": 1.0,
+        "f1": 0.987,
+        "macro_f1": 0.4935,
+        "confusion_matrix": {
+          "tn": 0,
+          "fp": 1,
+          "fn": 0,
+          "tp": 38
+        },
+        "pr_auc": 0.9874,
+        "brier_score": 0.0256,
+        "ece": 0.0229
+      },
+      "test": {
+        "accuracy": 0.95,
+        "balanced_accuracy": 0.5,
+        "precision": 0.95,
+        "recall": 1.0,
+        "f1": 0.9744,
+        "macro_f1": 0.4872,
+        "confusion_matrix": {
+          "tn": 0,
+          "fp": 2,
+          "fn": 0,
+          "tp": 38
+        },
+        "pr_auc": 0.968,
+        "brier_score": 0.0497,
+        "ece": 0.0472
+      }
+    },
+    "logistic_regression": {
+      "validation": {
+        "accuracy": 0.9744,
+        "balanced_accuracy": 0.5,
+        "precision": 0.9744,
+        "recall": 1.0,
+        "f1": 0.987,
+        "macro_f1": 0.4935,
+        "confusion_matrix": {
+          "tn": 0,
+          "fp": 1,
+          "fn": 0,
+          "tp": 38
+        },
+        "pr_auc": 0.9932,
+        "brier_score": 0.0296,
+        "ece": 0.0667
+      },
+      "test": {
+        "accuracy": 0.95,
+        "balanced_accuracy": 0.5,
+        "precision": 0.95,
+        "recall": 1.0,
+        "f1": 0.9744,
+        "macro_f1": 0.4872,
+        "confusion_matrix": {
+          "tn": 0,
+          "fp": 2,
+          "fn": 0,
+          "tp": 38
+        },
+        "pr_auc": 0.9848,
+        "brier_score": 0.0527,
+        "ece": 0.0754
+      }
+    },
+    "linear_svc_platt": {
+      "validation": {
+        "accuracy": 0.9744,
+        "balanced_accuracy": 0.5,
+        "precision": 0.9744,
+        "recall": 1.0,
+        "f1": 0.987,
+        "macro_f1": 0.4935,
+        "confusion_matrix": {
+          "tn": 0,
+          "fp": 1,
+          "fn": 0,
+          "tp": 38
+        },
+        "pr_auc": 0.9914,
+        "brier_score": 0.0253,
+        "ece": 0.0208
+      },
+      "test": {
+        "accuracy": 0.95,
+        "balanced_accuracy": 0.5,
+        "precision": 0.95,
+        "recall": 1.0,
+        "f1": 0.9744,
+        "macro_f1": 0.4872,
+        "confusion_matrix": {
+          "tn": 0,
+          "fp": 2,
+          "fn": 0,
+          "tp": 38
+        },
+        "pr_auc": 0.9875,
+        "brier_score": 0.0471,
+        "ece": 0.0016
+      }
+    }
+  },
+  "limitations": [
+    "Severe class imbalance: 190 RELEVANT vs 7 IRRELEVANT (and 22 UNCERTAIN excluded from binary target).",
+    "Labels are owner_approved_ai_assisted, not independently human-labeled from scratch.",
+    "RELEVANCE_SHADOW_MODE=true must remain enabled until more negative examples are collected."
+  ]
+}
