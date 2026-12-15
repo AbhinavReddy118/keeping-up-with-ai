@@ -594,3 +594,144 @@ def send_notification_for_article(
                 conn.close()
             except Exception:
                 pass
+
+
+def format_event_digest(events: Sequence[dict[str, Any]], max_items: int = 5) -> str:
+    """Format ranked events into a single consolidated Telegram digest message."""
+    items = list(events)[: max(1, int(max_items))]
+    lines = [f"AI Intelligence Event Digest ({len(items)} developments)", ""]
+    for idx, ev in enumerate(items, start=1):
+        title = str(ev.get("event_title") or "Untitled event").replace("\n", " ").strip()
+        score = float(ev.get("effective_score") or ev.get("importance_score") or 0.0)
+        src_cnt = int(ev.get("source_count") or 1)
+        summary = str(ev.get("summary") or "").replace("\n", " ").strip()[:240]
+        links = [str(u) for u in (ev.get("source_links") or []) if u][:2]
+        lines.append(f"{idx}. {title} (Importance: {score:.2f} | Sources: {src_cnt})")
+        if summary:
+            lines.append(f"   {summary}")
+        for u in links:
+            lines.append(f"   - {u}")
+        lines.append("")
+    return "\n".join(lines).strip()[:3900]
+
+
+def deliver_event_digest(
+    *,
+    config: Optional[TelegramConfig] = None,
+    db_path: Any = None,
+) -> dict[str, Any]:
+    """
+    Deliver a single consolidated Telegram digest for top undelivered analyzed events
+    meeting `UserPreferences.min_importance_score`. Respects `TELEGRAM_ENABLED=false`
+    and records idempotent `event_deliveries` state.
+    """
+    from keeping_up_with_ai.config.preferences import compute_topic_boost, get_user_preferences
+    from keeping_up_with_ai.database.connection import db_session
+
+    cfg = config or TelegramConfig.from_env()
+    prefs = get_user_preferences(db_path=db_path)
+
+    with db_session(db_path, readonly=True) as conn:
+        rows = conn.execute(
+            """
+            SELECT e.id as event_id, e.event_title, e.source_count, e.last_seen_at,
+                   ea.summary, ea.topics_json, ea.importance_score
+            FROM events e
+            JOIN event_analysis ea ON e.id = ea.event_id
+            LEFT JOIN event_deliveries ed ON e.id = ed.event_id AND ed.channel = 'telegram' AND ed.status = 'sent'
+            WHERE ea.status = 'completed'
+              AND COALESCE(e.status, 'active') != 'archived'
+              AND ed.id IS NULL
+            ORDER BY ea.importance_score DESC, e.id DESC
+            """
+        ).fetchall()
+        candidates = []
+        for r in rows:
+            d = dict(r)
+            topics = json.loads(d.get("topics_json") or "[]")
+            boost = compute_topic_boost(topics, prefs.preferred_topics)
+            eff_score = min(1.0, round(float(d["importance_score"]) + boost, 4))
+            if eff_score < max(prefs.min_importance_score, cfg.min_score):
+                continue
+            links = [
+                lr["link"]
+                for lr in conn.execute(
+                    """
+                    SELECT a.link FROM event_articles ea2
+                    JOIN articles a ON ea2.article_id = a.id
+                    WHERE ea2.event_id = ?
+                    ORDER BY a.id ASC LIMIT 2
+                    """,
+                    (d["event_id"],),
+                ).fetchall()
+            ]
+            d["effective_score"] = eff_score
+            d["source_links"] = links
+            candidates.append(d)
+
+    candidates.sort(key=lambda x: (-x["effective_score"], -x["event_id"]))
+    selected = candidates[: min(prefs.digest_max_events, cfg.limit)]
+    if not selected:
+        return {"status": "empty", "count": 0, "delivered": False}
+
+    digest_text = format_event_digest(selected, max_items=len(selected))
+
+    if not cfg.enabled or not prefs.digest_enabled:
+        with db_session(db_path) as conn:
+            for ev in selected:
+                conn.execute(
+                    """
+                    INSERT INTO event_deliveries (event_id, channel, score, status, message_preview)
+                    VALUES (?, 'telegram', ?, 'disabled', ?)
+                    ON CONFLICT(event_id, channel) DO UPDATE SET
+                        score = excluded.score,
+                        status = 'disabled',
+                        message_preview = excluded.message_preview
+                    """,
+                    (ev["event_id"], ev["effective_score"], digest_text[:300]),
+                )
+        return {"status": "disabled", "count": len(selected), "delivered": False, "preview": digest_text}
+
+    try:
+        send_telegram_message(cfg.bot_token, cfg.chat_id, digest_text)
+        with db_session(db_path) as conn:
+            for ev in selected:
+                conn.execute(
+                    """
+                    INSERT INTO event_deliveries (event_id, channel, score, status, message_preview, sent_at)
+                    VALUES (?, 'telegram', ?, 'sent', ?, CURRENT_TIMESTAMP)
+                    ON CONFLICT(event_id, channel) DO UPDATE SET
+                        score = excluded.score,
+                        status = 'sent',
+                        message_preview = excluded.message_preview,
+                        sent_at = CURRENT_TIMESTAMP
+                    """,
+                    (ev["event_id"], ev["effective_score"], digest_text[:300]),
+                )
+        return {"status": "sent", "count": len(selected), "delivered": True, "preview": digest_text}
+    except TelegramDeliveryUncertainError as exc:
+        with db_session(db_path) as conn:
+            for ev in selected:
+                conn.execute(
+                    """
+                    INSERT INTO event_deliveries (event_id, channel, score, status, error_message)
+                    VALUES (?, 'telegram', ?, 'uncertain', ?)
+                    ON CONFLICT(event_id, channel) DO UPDATE SET
+                        status = 'uncertain', error_message = excluded.error_message
+                    """,
+                    (ev["event_id"], ev["effective_score"], str(exc)),
+                )
+        return {"status": "uncertain", "count": len(selected), "delivered": False, "error": str(exc)}
+    except TelegramDeliveryError as exc:
+        with db_session(db_path) as conn:
+            for ev in selected:
+                conn.execute(
+                    """
+                    INSERT INTO event_deliveries (event_id, channel, score, status, error_message)
+                    VALUES (?, 'telegram', ?, 'failed', ?)
+                    ON CONFLICT(event_id, channel) DO UPDATE SET
+                        status = 'failed', error_message = excluded.error_message
+                    """,
+                    (ev["event_id"], ev["effective_score"], str(exc)),
+                )
+        return {"status": "failed", "count": len(selected), "delivered": False, "error": str(exc)}
