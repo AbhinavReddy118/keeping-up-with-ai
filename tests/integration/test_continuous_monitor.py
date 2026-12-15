@@ -300,6 +300,7 @@ def test_retry_behavior_transient_error(temp_db, mock_provider):
 # --------------------------------------------------------------------------
 def test_notification_deduplication(temp_db, monkeypatch):
     monkeypatch.setenv("TELEGRAM_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_DELIVERY_MODE", "article")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "mock-token")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "mock-chat-id")
     monkeypatch.setenv("TELEGRAM_MIN_SCORE", "0.5")
@@ -344,6 +345,7 @@ def test_notification_deduplication(temp_db, monkeypatch):
 # --------------------------------------------------------------------------
 def test_restart_idempotency_state(temp_db, mock_provider, monkeypatch):
     monkeypatch.setenv("TELEGRAM_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_DELIVERY_MODE", "article")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "mock-token")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "mock-chat-id")
     monkeypatch.setenv("TELEGRAM_MIN_SCORE", "0.1")
@@ -496,6 +498,7 @@ def test_complete_notification_state_machine(temp_db, monkeypatch):
     5. Retry pass -> failed article retried and delivered, previous deliveries not duplicated.
     """
     monkeypatch.setenv("TELEGRAM_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_DELIVERY_MODE", "article")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "mock-token")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "mock-chat-id")
     monkeypatch.setenv("TELEGRAM_MIN_SCORE", "0.5")

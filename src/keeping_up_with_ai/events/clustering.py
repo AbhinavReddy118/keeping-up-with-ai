@@ -39,6 +39,18 @@ logger = logging.getLogger(__name__)
 ALGORITHM_VERSION = "1.0"
 
 
+def default_thresholds_for_model(model_name: str) -> tuple[float, float]:
+    """Return calibrated `(similarity_threshold, rep_min_similarity)` for an embedding model."""
+    m = (model_name or "").strip().lower()
+    if "bge-" in m:
+        return 0.80, 0.68
+    if "e5-" in m:
+        return 0.76, 0.64
+    if "minilm" in m:
+        return 0.62, 0.50
+    return 0.52, 0.42
+
+
 class IncrementalEventClusterer:
     """Assigns deduplicated articles incrementally to coherent events."""
 
@@ -47,15 +59,16 @@ class IncrementalEventClusterer:
         embedding_service: Optional[EmbeddingService] = None,
         *,
         db_path: str | Path | None = None,
-        similarity_threshold: float = 0.52,
-        rep_min_similarity: float = 0.42,
+        similarity_threshold: Optional[float] = None,
+        rep_min_similarity: Optional[float] = None,
         window_hours: int = 96,
         max_active_candidates: int = 300,
     ):
         self.embedding_service = embedding_service or EmbeddingService(db_path=db_path)
         self.db_path = db_path
-        self.similarity_threshold = float(similarity_threshold)
-        self.rep_min_similarity = float(rep_min_similarity)
+        def_sim, def_rep = default_thresholds_for_model(self.embedding_service.provider.model_name)
+        self.similarity_threshold = float(def_sim if similarity_threshold is None else similarity_threshold)
+        self.rep_min_similarity = float(def_rep if rep_min_similarity is None else rep_min_similarity)
         self.window_hours = max(1, int(window_hours))
         self.max_active_candidates = max(1, int(max_active_candidates))
 
