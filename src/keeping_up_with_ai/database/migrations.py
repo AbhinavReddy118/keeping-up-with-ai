@@ -492,6 +492,33 @@ def _migration_007_event_intelligence(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migration_008_event_analysis_jobs(conn: sqlite3.Connection) -> None:
+    """Extend `event_analysis` with persistent job-queue columns for leases, retries, and staleness."""
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(event_analysis)").fetchall()}
+    for col_name, col_def in [
+        ("stage", "TEXT NOT NULL DEFAULT 'PENDING'"),
+        ("priority", "INTEGER NOT NULL DEFAULT 0"),
+        ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+        ("claimed_by", "TEXT"),
+        ("claimed_at", "TEXT"),
+        ("lease_expires_at", "TEXT"),
+        ("next_retry_at", "TEXT"),
+        ("last_error", "TEXT"),
+        ("error_type", "TEXT"),
+        ("queued_evidence_fingerprint", "TEXT"),
+    ]:
+        if col_name not in existing:
+            conn.execute(f"ALTER TABLE event_analysis ADD COLUMN {col_name} {col_def}")
+
+    # Backfill already-completed Phase 4 rows so they are not reprocessed unnecessarily
+    conn.execute(
+        "UPDATE event_analysis SET stage = 'COMPLETED' WHERE status = 'completed' AND stage = 'PENDING'"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_event_analysis_stage ON event_analysis(stage, next_retry_at)"
+    )
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_pipeline_queue_and_delivery_columns", _migration_001_queue_and_delivery_columns),
     (2, "002_orphan_audit_and_fk_repair", _migration_002_orphan_audit_and_fk_repair),
@@ -500,6 +527,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (5, "005_relevance_and_selective_inference", _migration_005_relevance_and_selective_inference),
     (6, "006_llm_routing_quota_and_cache", _migration_006_llm_routing_quota_and_cache),
     (7, "007_event_intelligence", _migration_007_event_intelligence),
+    (8, "008_event_analysis_jobs", _migration_008_event_analysis_jobs),
 ]
 
 

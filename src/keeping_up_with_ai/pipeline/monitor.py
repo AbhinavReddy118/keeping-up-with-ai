@@ -65,9 +65,12 @@ from keeping_up_with_ai.llm.batch import BatchProcessor
 from keeping_up_with_ai.pipeline.engine import (
     classify_pending_articles,
     cluster_unassigned_articles,
+    deliver_configured_notifications,
     deliver_pending_notifications,
     persist_normalized_articles,
     promote_arxiv,
+    resolve_telegram_delivery_mode,
+    run_event_analysis_cycle,
     run_retention_maintenance,
 )
 from keeping_up_with_ai.pipeline.jobs import get_queue_stats
@@ -377,15 +380,24 @@ class ContinuousMonitor:
 
     def send_notifications(self) -> int:
         """
-        Deliver analyzed articles to Telegram with explicit delivery state tracking.
-        Returns count of sent notifications.
+        Deliver notifications according to `TELEGRAM_DELIVERY_MODE` (`disabled`, `article`, or `event_digest`).
+        Honors `EVENT_DIGEST_INTERVAL_MINUTES` in `event_digest` mode.
         """
-        counts = deliver_pending_notifications(
-            config=TelegramConfig.from_env(),
-            db_path=self.db_path,
-            mark_skipped_if_disabled=True,
-        )
-        return counts["sent"]
+        cfg = TelegramConfig.from_env()
+        mode = resolve_telegram_delivery_mode(cfg)
+        if mode == "event_digest":
+            interval_sec = max(60, int(os.getenv("EVENT_DIGEST_INTERVAL_MINUTES", "60")) * 60)
+            last_digest = getattr(self, "_last_digest_time", 0.0)
+            now = time.time()
+            if last_digest and (now - last_digest) < interval_sec:
+                return 0
+            res = deliver_configured_notifications(config=cfg, db_path=self.db_path, mode="event_digest")
+            if res["sent"] > 0:
+                self._last_digest_time = now
+            return int(res["sent"])
+
+        res = deliver_configured_notifications(config=cfg, db_path=self.db_path, mode=mode)
+        return int(res["sent"])
 
     def send_notification_for_article(
         self,
@@ -479,6 +491,17 @@ class ContinuousMonitor:
         inserted = self.poll_due_sources(force_all=force_poll)
         if os.getenv("EVENT_CLUSTERING_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
             cluster_unassigned_articles(db_path=self.db_path, limit=self.batch_size)
+        if os.getenv("EVENT_ANALYSIS_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+            if run_analysis:
+                run_event_analysis_cycle(
+                    db_path=self.db_path,
+                    limit=int(os.getenv("EVENT_ANALYSIS_BATCH_SIZE", "5")),
+                    provider=self.analysis_worker.provider,
+                )
+            else:
+                from keeping_up_with_ai.events.analysis import enqueue_pending_events
+
+                enqueue_pending_events(db_path=self.db_path, limit=self.batch_size)
         if os.getenv("RELEVANCE_CLASSIFICATION_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
             classify_pending_articles(db_path=self.db_path, limit=self.batch_size)
         promoted = self.select_and_promote_arxiv_articles()

@@ -18,6 +18,8 @@ from keeping_up_with_ai.pipeline.engine import (
     classify_pending_articles,
     cluster_unassigned_articles,
     promote_arxiv,
+    resolve_telegram_delivery_mode,
+    run_event_analysis_cycle,
     run_retention_maintenance,
 )
 from keeping_up_with_ai.pipeline.jobs import enqueue_article
@@ -221,6 +223,12 @@ def run_full_pipeline(
 
         if os.getenv("EVENT_CLUSTERING_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
             result["clustering"] = cluster_unassigned_articles(db_path=db_path, limit=analysis_limit or LLM_BATCH_SIZE)
+        if os.getenv("EVENT_ANALYSIS_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+            result["event_analysis"] = run_event_analysis_cycle(
+                db_path=db_path,
+                limit=int(os.getenv("EVENT_ANALYSIS_BATCH_SIZE", "5")),
+                provider=provider,
+            )
         if os.getenv("RELEVANCE_CLASSIFICATION_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
             result["relevance"] = classify_pending_articles(db_path=db_path, limit=analysis_limit or LLM_BATCH_SIZE)
 
@@ -287,23 +295,23 @@ def run_full_pipeline(
         }
         logger.info("Ranking complete: %d articles ranked", len(ranked_articles))
 
-    if deliver and ranked_articles:
+    if deliver:
         config = telegram_config or TelegramConfig.from_env()
-        delivery_report = deliver_ranked_articles(
-            ranked_articles,
-            config,
-            db_path=db_path,
-            deduplicate=True,
-        )
-        result["delivery"] = delivery_report
-        if delivery_report["enabled"]:
-            logger.info(
-                "Delivery complete: %d sent, %d failed",
-                delivery_report["sent"],
-                delivery_report["failed"],
+        mode = resolve_telegram_delivery_mode(config)
+        if mode == "event_digest":
+            from keeping_up_with_ai.delivery.telegram import deliver_event_digest
+
+            result["delivery"] = deliver_event_digest(config=config, db_path=db_path)
+        elif ranked_articles:
+            delivery_report = deliver_ranked_articles(
+                ranked_articles,
+                config,
+                db_path=db_path,
+                deduplicate=True,
             )
+            result["delivery"] = delivery_report
         else:
-            logger.info("Delivery skipped: Telegram not configured")
+            result["delivery"] = {"enabled": False, "skipped": True}
     else:
         result["delivery"] = {"enabled": False, "skipped": True}
 

@@ -96,3 +96,15 @@ RELEVANCE_ARTIFACT_DIR = (
     Path(_env_rel_dir).expanduser().resolve() if _env_rel_dir else (DATA_DIR / "models" / "relevance_v1")
 )
 
+# Phase 4.1: Event-Level Analysis & Consolidated Digest Scheduling (safe defaults)
+EVENT_ANALYSIS_ENABLED = os.getenv("EVENT_ANALYSIS_ENABLED", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+EVENT_ANALYSIS_BATCH_SIZE = max(1, int(os.getenv("EVENT_ANALYSIS_BATCH_SIZE", "5")))
+EVENT_ANALYSIS_MAX_RETRIES = max(0, int(os.getenv("EVENT_ANALYSIS_MAX_RETRIES", "2")))
+TELEGRAM_DELIVERY_MODE = os.getenv("TELEGRAM_DELIVERY_MODE", "disabled").strip().lower()
+EVENT_DIGEST_INTERVAL_MINUTES = max(1, int(os.getenv("EVENT_DIGEST_INTERVAL_MINUTES", "60")))
+

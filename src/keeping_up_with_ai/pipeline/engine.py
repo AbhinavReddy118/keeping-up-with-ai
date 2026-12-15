@@ -87,6 +87,9 @@ def persist_normalized_articles(
                             ),
                         )
                         logger.info("[ARTICLE %d] updated content detected via %s", target_id, exact_dup["match_type"])
+                        from keeping_up_with_ai.events.jobs import invalidate_events_for_article
+
+                        invalidate_events_for_article(target_id, conn=c)
                     else:
                         record_duplicate_relation(
                             duplicate_of_article_id=target_id,
@@ -333,3 +336,58 @@ def classify_pending_articles(
             logger.warning("[ARTICLE %s] Relevance classification failed: %s", art.get("id"), exc)
 
     return stats
+
+
+def run_event_analysis_cycle(
+    *,
+    db_path: str | Path | None = None,
+    limit: int = 5,
+    max_retries: int = 2,
+    provider: Any = None,
+) -> dict[str, int]:
+    """Bounded, persistent event-analysis cycle shared by monitor and batch CLI."""
+    from keeping_up_with_ai.events.analysis import analyze_pending_events
+
+    return analyze_pending_events(
+        provider=provider,
+        db_path=db_path,
+        limit=limit,
+        max_retries=max_retries,
+    )
+
+
+def resolve_telegram_delivery_mode(config: Optional[TelegramConfig] = None) -> str:
+    """
+    Resolve active delivery mode (`disabled`, `article`, or `event_digest`).
+    Never allows both article and event digest modes to run simultaneously.
+    """
+    import os
+
+    cfg = config or TelegramConfig.from_env()
+    if not cfg.enabled:
+        return "disabled"
+    raw = os.getenv("TELEGRAM_DELIVERY_MODE", "").strip().lower()
+    if raw in {"disabled", "article", "event_digest"}:
+        return raw
+    return "article"
+
+
+def deliver_configured_notifications(
+    *,
+    config: Optional[TelegramConfig] = None,
+    db_path: str | Path | None = None,
+    mode: Optional[str] = None,
+) -> dict[str, Any]:
+    """Dispatch exclusively to event_digest or article delivery based on configuration."""
+    from keeping_up_with_ai.delivery.telegram import deliver_event_digest
+
+    cfg = config or TelegramConfig.from_env()
+    active_mode = mode or resolve_telegram_delivery_mode(cfg)
+    if active_mode == "event_digest":
+        res = deliver_event_digest(config=cfg, db_path=db_path)
+        return {"mode": "event_digest", "sent": int(res.get("count", 0)) if res.get("delivered") else 0, "detail": res}
+    if active_mode == "article":
+        counts = deliver_pending_notifications(config=cfg, db_path=db_path, mark_skipped_if_disabled=True)
+        return {"mode": "article", "sent": counts["sent"], "detail": counts}
+    counts = deliver_pending_notifications(config=cfg, db_path=db_path, mark_skipped_if_disabled=True)
+    return {"mode": "disabled", "sent": 0, "detail": counts}

@@ -27,6 +27,7 @@ from keeping_up_with_ai.embeddings.similarity import (
     l2_normalize,
     serialize_vector,
 )
+from keeping_up_with_ai.events.jobs import enqueue_or_refresh_event_job
 from keeping_up_with_ai.events.lifecycle import EVENT_ACTIVE, EVENT_PROVISIONAL
 from keeping_up_with_ai.events.matching import (
     evaluate_contextual_compatibility,
@@ -241,6 +242,7 @@ class IncrementalEventClusterer:
                         eid,
                     ),
                 )
+                enqueue_or_refresh_event_job(eid, conn=w_conn)
                 return {
                     "article_id": aid,
                     "event_id": eid,
@@ -284,6 +286,7 @@ class IncrementalEventClusterer:
                 """,
                 (new_eid, aid, ALGORITHM_VERSION),
             )
+            enqueue_or_refresh_event_job(new_eid, conn=w_conn)
             return {
                 "article_id": aid,
                 "event_id": new_eid,

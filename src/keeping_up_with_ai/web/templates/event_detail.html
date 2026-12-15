@@ -15,18 +15,22 @@
 
   <div style="padding:14px; border-left:4px solid #0284c7; background:#f8fafc; border-radius:6px; margin-bottom:16px;">
     <div style="font-size:0.78rem; font-weight:600; text-transform:uppercase; color:#0369a1; margin-bottom:6px;">
-      AI-Generated Interpretation (Status: {{ event.analysis_status or 'pending' }}{% if event.model_id %} · Model: {{ event.model_id }}{% endif %})
+      AI-Generated Interpretation (Status: {% if event.analysis_status == 'stale' %}Evidence updated — awaiting reanalysis{% else %}{{ event.analysis_status or 'pending' }}{% endif %}{% if event.model_id %} · Model: {{ event.model_id }}{% endif %})
     </div>
-    <p style="margin:0 0 10px 0;"><strong>What happened:</strong> {{ event.ai_summary }}</p>
-    {% if event.why_it_matters %}
-      <p style="margin:0 0 10px 0;"><strong>Why it matters:</strong> {{ event.why_it_matters }}</p>
-    {% endif %}
-    {% if event.key_points %}
-      <ul style="margin:0 0 10px 18px;">
-        {% for kp in event.key_points %}
-          <li>{{ kp }}</li>
-        {% endfor %}
-      </ul>
+    {% if event.analysis_status == 'stale' %}
+      <p style="margin:0 0 10px 0; color:#b45309;"><strong>Notice:</strong> Supporting evidence changed; prior generated interpretation is hidden while awaiting reanalysis.</p>
+    {% else %}
+      <p style="margin:0 0 10px 0;"><strong>What happened:</strong> {{ event.ai_summary }}</p>
+      {% if event.why_it_matters %}
+        <p style="margin:0 0 10px 0;"><strong>Why it matters:</strong> {{ event.why_it_matters }}</p>
+      {% endif %}
+      {% if event.key_points %}
+        <ul style="margin:0 0 10px 18px;">
+          {% for kp in event.key_points %}
+            <li>{{ kp }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
     {% endif %}
     {% if event.models or event.technologies %}
       <div style="font-size:0.85rem; color:#334155;">

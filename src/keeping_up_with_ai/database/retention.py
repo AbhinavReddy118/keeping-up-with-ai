@@ -278,6 +278,12 @@ def prune_articles(db_path=None, archive_path=None, days: int | None = None) -> 
                     """,
                     (eid, eid),
                 )
+                try:
+                    from keeping_up_with_ai.events.jobs import enqueue_or_refresh_event_job
+
+                    enqueue_or_refresh_event_job(eid, conn=main)
+                except Exception:
+                    pass
             main.execute("DELETE FROM inference_cache WHERE article_id = ?", (aid,))
             main.execute("DELETE FROM inference_attempts WHERE article_id = ?", (aid,))
             main.execute("DELETE FROM user_feedback WHERE article_id = ?", (aid,))

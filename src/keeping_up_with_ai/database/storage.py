@@ -288,6 +288,13 @@ def update_article_enrichment(
                 """
                 payload["content_fingerprint"] = new_fp
         cursor.execute(query, payload)
+        if content and cursor.rowcount > 0:
+            try:
+                from keeping_up_with_ai.events.jobs import invalidate_events_for_article
+
+                invalidate_events_for_article(article_id, conn=conn)
+            except Exception:
+                pass
         conn.commit()
         updated = cursor.rowcount > 0
         return updated

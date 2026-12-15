@@ -32,11 +32,19 @@
             </h3>
           </div>
           <span style="font-size:0.78rem; padding:3px 8px; border-radius:999px; background:#f1f5f9; color:#334155;">
-            {{ ev.analysis_status or 'pending' }}
+            {% if ev.analysis_status == 'stale' %}
+              Evidence updated — awaiting reanalysis
+            {% else %}
+              {{ ev.analysis_status or 'pending' }}
+            {% endif %}
           </span>
         </div>
 
-        <p style="margin:0 0 10px 0; color:#334155;">{{ ev.summary }}</p>
+        {% if ev.analysis_status == 'stale' %}
+          <p style="margin:0 0 10px 0; color:#b45309;">Evidence updated — awaiting reanalysis of supporting sources.</p>
+        {% else %}
+          <p style="margin:0 0 10px 0; color:#334155;">{{ ev.summary }}</p>
+        {% endif %}
 
         {% if ev.topics %}
           <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">

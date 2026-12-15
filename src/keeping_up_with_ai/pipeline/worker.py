@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 import uuid
@@ -254,7 +255,22 @@ class AnalysisWorker:
         while not self._stop_event.is_set():
             try:
                 res = self.process_one()
-                if res is None:
+                ev_enabled = os.getenv("EVENT_ANALYSIS_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+                ev_res = None
+                if ev_enabled and not self._stop_event.is_set():
+                    from keeping_up_with_ai.events.analysis import enqueue_pending_events, process_one_event_job
+                    from keeping_up_with_ai.events.jobs import recover_expired_event_leases
+
+                    recover_expired_event_leases(db_path=self.db_path)
+                    enqueue_pending_events(db_path=self.db_path, limit=10)
+                    ev_res = process_one_event_job(
+                        worker_id=f"ev-{self.worker_id}",
+                        provider=self.provider,
+                        lease_seconds=self.lease_seconds,
+                        max_retries=self.max_retries,
+                        db_path=self.db_path,
+                    )
+                if res is None and ev_res is None:
                     self._stop_event.wait(self.poll_interval)
             except Exception as exc:
                 logger.exception("[WORKER %s] Unexpected error in worker loop: %s", self.worker_id, exc)
