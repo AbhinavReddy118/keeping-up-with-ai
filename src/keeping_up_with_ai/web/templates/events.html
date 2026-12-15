@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}Events — AI News Dashboard{% endblock %}
+
+{% block content %}
+<section class="dashboard-section" style="margin-bottom: 24px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+    <div>
+      <h2 style="margin:0 0 4px 0;">Event Intelligence</h2>
+      <p style="margin:0; color:#64748b;">Important AI developments grouped by event, ranked by deterministic importance and your topic interests.</p>
+    </div>
+    <form method="get" action="{{ url_for('events_dashboard') }}" style="display:flex; gap:8px;">
+      <input type="text" name="topic" value="{{ selected_topic or '' }}" placeholder="Filter by topic..." style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:6px;">
+      <button type="submit" class="btn-original-link">Filter</button>
+    </form>
+  </div>
+</section>
+
+{% if events %}
+  <div style="display:grid; gap:16px;">
+    {% for ev in events %}
+      <article class="article-card" style="padding:18px; border:1px solid #e2e8f0; border-radius:10px; background:#fff;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
+          <div>
+            <span style="font-size:0.85rem; color:#475569;">
+              {{ ev.stars }} ({{ "%.2f"|format(ev.effective_score) }}) · {{ ev.source_count }} source(s) · {{ ev.last_seen_at|format_date }}
+            </span>
+            <h3 style="margin:6px 0 8px 0;">
+              <a href="{{ url_for('event_detail', event_id=ev.event_id) }}" style="text-decoration:none; color:#0f172a;">
+                {{ ev.event_title }}
+              </a>
+            </h3>
+          </div>
+          <span style="font-size:0.78rem; padding:3px 8px; border-radius:999px; background:#f1f5f9; color:#334155;">
+            {{ ev.analysis_status or 'pending' }}
+          </span>
+        </div>
+
+        <p style="margin:0 0 10px 0; color:#334155;">{{ ev.summary }}</p>
+
+        {% if ev.topics %}
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+            {% for t in ev.topics %}
+              <span style="font-size:0.75rem; padding:2px 8px; border-radius:6px; background:#e0f2fe; color:#0369a1;">{{ t }}</span>
+            {% endfor %}
+          </div>
+        {% endif %}
+
+        {% if ev.supporting_articles %}
+          <div style="font-size:0.85rem; color:#475569; border-top:1px solid #f1f5f9; padding-top:8px;">
+            <strong>Sources:</strong>
+            {% for art in ev.supporting_articles %}
+              <a href="{{ art.link }}" target="_blank" rel="noopener noreferrer" style="margin-right:10px;">{{ art.source }}</a>
+            {% endfor %}
+            · <a href="{{ url_for('event_detail', event_id=ev.event_id) }}">View Event Details</a>
+          </div>
+        {% endif %}
+      </article>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="empty-state">
+    <h2 class="empty-state-title">No clustered events yet</h2>
+    <p class="empty-state-desc">Enable event clustering or ingest articles to view grouped AI developments.</p>
+  </div>
+{% endif %}
+{% endblock %}

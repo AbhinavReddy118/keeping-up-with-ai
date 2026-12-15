@@ -13,6 +13,11 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from keeping_up_with_ai.config.preferences import (
+    UserPreferences,
+    get_user_preferences,
+    save_user_preferences,
+)
 from keeping_up_with_ai.web.queries import (
     get_summary_stats,
     get_event_type_counts,
@@ -20,6 +25,8 @@ from keeping_up_with_ai.web.queries import (
     get_ranked_articles_for_dashboard,
     get_latest_articles,
     get_article_detail,
+    get_events_for_dashboard,
+    get_event_detail,
     score_to_stars,
     score_to_star_count,
 )
@@ -78,6 +85,14 @@ def custom_url_for(name: str, **kwargs) -> str:
     elif name == "article_detail":
         aid = kwargs.get("article_id")
         return f"/article/{aid}"
+    elif name == "events_dashboard":
+        params = {k: v for k, v in kwargs.items() if v not in (None, "")}
+        return f"/events?{urllib.parse.urlencode(params)}" if params else "/events"
+    elif name == "event_detail":
+        eid = kwargs.get("event_id")
+        return f"/events/{eid}"
+    elif name == "preferences_page":
+        return "/preferences"
     elif name == "about":
         return "/about"
     return "/"
@@ -140,6 +155,88 @@ def create_app() -> FastAPI:
                 "ranked_articles": ranked_articles,
                 "latest_articles": latest_data["articles"],
                 "pagination": latest_data,
+                "events": get_events_for_dashboard(limit=5),
+            },
+        )
+
+    @app.get("/events", response_class=HTMLResponse)
+    async def events_dashboard(request: Request, topic: str = ""):
+        clean_topic = topic.strip()
+        stats = get_summary_stats()
+        events = get_events_for_dashboard(limit=30, topic=clean_topic or None)
+        return templates.TemplateResponse(
+            request=request,
+            name="events.html",
+            context={
+                "active_page": "events",
+                "stats": stats,
+                "events": events,
+                "selected_topic": clean_topic,
+            },
+        )
+
+    @app.get("/events/{event_id}", response_class=HTMLResponse)
+    async def event_detail(request: Request, event_id: int):
+        ev = get_event_detail(event_id)
+        if not ev:
+            return templates.TemplateResponse(
+                request=request,
+                name="base.html",
+                context={
+                    "active_page": "events",
+                    "error_title": "Event Not Found (404)",
+                    "error_message": f"Event with ID {event_id} was not found.",
+                },
+                status_code=404,
+            )
+        return templates.TemplateResponse(
+            request=request,
+            name="event_detail.html",
+            context={
+                "active_page": "events",
+                "stats": get_summary_stats(),
+                "event": ev,
+            },
+        )
+
+    @app.get("/preferences", response_class=HTMLResponse)
+    async def preferences_page(request: Request):
+        return templates.TemplateResponse(
+            request=request,
+            name="preferences.html",
+            context={
+                "active_page": "preferences",
+                "stats": get_summary_stats(),
+                "prefs": get_user_preferences(),
+                "saved": False,
+            },
+        )
+
+    @app.post("/preferences", response_class=HTMLResponse)
+    async def save_preferences_route(request: Request):
+        raw_body = (await request.body()).decode("utf-8", errors="ignore")
+        form = urllib.parse.parse_qs(raw_body)
+        topics_raw = form.get("preferred_topics", [""])[0]
+        topics = [t.strip() for t in topics_raw.split(",") if t.strip()]
+        min_imp = float(form.get("min_importance_score", ["0.6"])[0] or 0.6)
+        max_ev = int(form.get("digest_max_events", ["5"])[0] or 5)
+        enabled = "digest_enabled" in form
+        saved_prefs = save_user_preferences(
+            UserPreferences(
+                preferred_topics=topics,
+                min_importance_score=min_imp,
+                digest_max_events=max_ev,
+                digest_enabled=enabled,
+            )
+        )
+        return templates.TemplateResponse(
+            request=request,
+            name="preferences.html",
+            context={
+                "active_page": "preferences",
+                "stats": get_summary_stats(),
+                "prefs": saved_prefs,
+                "saved": True,
             },
         )
 

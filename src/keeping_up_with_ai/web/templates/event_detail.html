@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+
+{% block title %}{{ event.event_title }} — Event Detail{% endblock %}
+
+{% block content %}
+<div style="margin-bottom:16px;">
+  <a href="{{ url_for('events_dashboard') }}" class="btn-original-link">&larr; Back to Events</a>
+</div>
+
+<article class="article-card" style="padding:22px; border:1px solid #e2e8f0; border-radius:10px; background:#fff; margin-bottom:20px;">
+  <div style="font-size:0.85rem; color:#475569; margin-bottom:6px;">
+    {{ event.stars }} (Importance {{ "%.2f"|format(event.importance_score) }}) · {{ event.source_count }} source(s) · {{ event.article_count }} article(s) · Last seen {{ event.last_seen_at|format_date }}
+  </div>
+  <h2 style="margin:0 0 12px 0;">{{ event.event_title }}</h2>
+
+  <div style="padding:14px; border-left:4px solid #0284c7; background:#f8fafc; border-radius:6px; margin-bottom:16px;">
+    <div style="font-size:0.78rem; font-weight:600; text-transform:uppercase; color:#0369a1; margin-bottom:6px;">
+      AI-Generated Interpretation (Status: {{ event.analysis_status or 'pending' }}{% if event.model_id %} · Model: {{ event.model_id }}{% endif %})
+    </div>
+    <p style="margin:0 0 10px 0;"><strong>What happened:</strong> {{ event.ai_summary }}</p>
+    {% if event.why_it_matters %}
+      <p style="margin:0 0 10px 0;"><strong>Why it matters:</strong> {{ event.why_it_matters }}</p>
+    {% endif %}
+    {% if event.key_points %}
+      <ul style="margin:0 0 10px 18px;">
+        {% for kp in event.key_points %}
+          <li>{{ kp }}</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if event.models or event.technologies %}
+      <div style="font-size:0.85rem; color:#334155;">
+        {% if event.models %}<strong>Models:</strong> {{ event.models|join(', ') }}{% endif %}
+        {% if event.technologies %} · <strong>Technologies:</strong> {{ event.technologies|join(', ') }}{% endif %}
+      </div>
+    {% endif %}
+  </div>
+
+  <div style="padding:14px; border-left:4px solid #16a34a; background:#f0fdf4; border-radius:6px;">
+    <div style="font-size:0.78rem; font-weight:600; text-transform:uppercase; color:#15803d; margin-bottom:8px;">
+      Verified Source Evidence ({{ event.supporting_articles|length }} linked source article(s))
+    </div>
+    <ul style="margin:0; padding-left:18px;">
+      {% for art in event.supporting_articles %}
+        <li style="margin-bottom:8px;">
+          <strong>{{ art.source }}</strong> ({{ art.published_at|format_date }}):
+          <a href="{{ art.link }}" target="_blank" rel="noopener noreferrer">{{ art.title }}</a>
+          {% if art.summary %}
+            <div style="font-size:0.85rem; color:#475569; margin-top:2px;">{{ art.summary[:220] }}</div>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+</article>
+{% endblock %}

@@ -542,3 +542,131 @@ def get_article_detail(
     finally:
         if should_close:
             conn.close()
+
+
+def get_events_for_dashboard(
+    limit: int = 20,
+    topic: Optional[str] = None,
+    conn: Optional[sqlite3.Connection] = None,
+) -> list[dict[str, Any]]:
+    """Retrieve active events with optional `event_analysis` and supporting source articles."""
+    from keeping_up_with_ai.config.preferences import compute_topic_boost, get_user_preferences
+
+    should_close = False
+    if conn is None:
+        conn = get_connection(readonly=True)
+        should_close = True
+
+    try:
+        prefs = get_user_preferences()
+        rows = conn.execute(
+            """
+            SELECT e.id as event_id, e.event_title, e.source_count, e.article_count,
+                   e.first_seen_at, e.last_seen_at, e.status as event_status,
+                   ea.status as analysis_status, ea.summary, ea.why_it_matters,
+                   ea.topics_json, ea.technologies_json, ea.models_json,
+                   ea.event_type, ea.novelty, ea.importance_score
+            FROM events e
+            LEFT JOIN event_analysis ea ON e.id = ea.event_id
+            WHERE COALESCE(e.status, 'active') != 'archived'
+            ORDER BY COALESCE(ea.importance_score, 0.3) DESC, e.source_count DESC, e.id DESC
+            LIMIT ?
+            """,
+            (max(1, int(limit)),),
+        ).fetchall()
+
+        results: list[dict[str, Any]] = []
+        clean_topic = (topic or "").strip().lower()
+        for r in rows:
+            d = dict(r)
+            topics = json.loads(d.get("topics_json") or "[]")
+            if clean_topic and not any(clean_topic in str(t).lower() for t in topics):
+                continue
+            base_imp = float(d.get("importance_score") or 0.35)
+            boost = compute_topic_boost(topics, prefs.preferred_topics)
+            eff_score = min(1.0, round(base_imp + boost, 4))
+            d["topics"] = topics
+            d["models"] = json.loads(d.get("models_json") or "[]")
+            d["effective_score"] = eff_score
+            d["stars"] = score_to_stars(eff_score)
+            d["star_count"] = score_to_star_count(eff_score)
+            d["summary"] = clean_human_summary(d.get("summary"), title=d["event_title"])
+
+            sources_rows = conn.execute(
+                """
+                SELECT a.id, a.title, a.link, a.source, a.published_at
+                FROM event_articles m
+                JOIN articles a ON m.article_id = a.id
+                WHERE m.event_id = ?
+                ORDER BY a.id ASC
+                LIMIT 5
+                """,
+                (d["event_id"],),
+            ).fetchall()
+            d["supporting_articles"] = [dict(sr) for sr in sources_rows]
+            results.append(d)
+
+        results.sort(key=lambda x: (-x["effective_score"], -x["event_id"]))
+        return results
+    except Exception:
+        return []
+    finally:
+        if should_close:
+            conn.close()
+
+
+def get_event_detail(
+    event_id: int,
+    conn: Optional[sqlite3.Connection] = None,
+) -> Optional[dict[str, Any]]:
+    """Retrieve one event with verified source articles and separate AI interpretation."""
+    should_close = False
+    if conn is None:
+        conn = get_connection(readonly=True)
+        should_close = True
+
+    try:
+        row = conn.execute(
+            """
+            SELECT e.*, ea.status as analysis_status, ea.summary as ai_summary,
+                   ea.why_it_matters, ea.key_points_json, ea.topics_json,
+                   ea.technologies_json, ea.models_json, ea.event_type, ea.novelty,
+                   ea.importance_score, ea.provider_id, ea.model_id, ea.prompt_version,
+                   ea.analyzed_at
+            FROM events e
+            LEFT JOIN event_analysis ea ON e.id = ea.event_id
+            WHERE e.id = ?
+            """,
+            (event_id,),
+        ).fetchone()
+        if not row:
+            return None
+
+        d = dict(row)
+        d["topics"] = json.loads(d.get("topics_json") or "[]")
+        d["technologies"] = json.loads(d.get("technologies_json") or "[]")
+        d["models"] = json.loads(d.get("models_json") or "[]")
+        d["key_points"] = json.loads(d.get("key_points_json") or "[]")
+        d["ai_summary"] = clean_human_summary(d.get("ai_summary"), title=d.get("event_title", ""))
+        imp = float(d.get("importance_score") or 0.35)
+        d["importance_score"] = imp
+        d["stars"] = score_to_stars(imp)
+
+        members = conn.execute(
+            """
+            SELECT a.id, a.title, a.link, a.source, a.published_at, a.summary,
+                   m.assignment_similarity, m.assignment_reason
+            FROM event_articles m
+            JOIN articles a ON m.article_id = a.id
+            WHERE m.event_id = ?
+            ORDER BY a.id ASC
+            """,
+            (event_id,),
+        ).fetchall()
+        d["supporting_articles"] = [dict(m) for m in members]
+        return d
+    except Exception:
+        return None
+    finally:
+        if should_close:
+            conn.close()
