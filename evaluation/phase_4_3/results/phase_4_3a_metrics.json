@@ -1,0 +1,51 @@
+{
+  "historical_recluster_preview": {
+    "run_uuid": "eecb8346-6408-4173-8692-744fcf71d9bc",
+    "isolated_db": "/Users/apple/Desktop/Projects/ai_news_digest_v2/evaluation/phase_4_3/results/reclustered_preview.db",
+    "integrity_ok": true,
+    "old_event_count": 1,
+    "new_event_count": 218,
+    "old_largest_cluster": 230,
+    "new_largest_cluster": 7,
+    "embedded_articles": 230,
+    "preserved_articles": 2564,
+    "unassigned_articles": 2334,
+    "size_distribution": {
+      "1": 211,
+      "2": 6,
+      "7": 1
+    },
+    "mean_cohesion": 0.7954,
+    "affected_deliveries": 0,
+    "remapped_deliveries": 0
+  },
+  "rollback_verification": {
+    "ok": true,
+    "article_count": 2564
+  },
+  "phase_3a_labeled_fixture_eval": {
+    "available": true,
+    "article_count": 78,
+    "forward": {
+      "tp": 22,
+      "fp_false_merges": 0,
+      "fn_false_splits": 58,
+      "tn": 2923,
+      "precision": 1.0,
+      "recall": 0.275,
+      "f1": 0.4314,
+      "bcubed_f1": 0.7365
+    },
+    "reverse": {
+      "tp": 17,
+      "fp_false_merges": 0,
+      "fn_false_splits": 63,
+      "tn": 2923,
+      "precision": 1.0,
+      "recall": 0.2125,
+      "f1": 0.3505,
+      "bcubed_f1": 0.7104
+    },
+    "arrival_order_agreement": 0.9983
+  }
+}

@@ -31,12 +31,13 @@ from keeping_up_with_ai.events.jobs import enqueue_or_refresh_event_job
 from keeping_up_with_ai.events.lifecycle import EVENT_ACTIVE, EVENT_PROVISIONAL
 from keeping_up_with_ai.events.matching import (
     evaluate_contextual_compatibility,
+    evaluate_temporal_compatibility,
     extract_event_signals,
 )
 
 logger = logging.getLogger(__name__)
 
-ALGORITHM_VERSION = "1.0"
+ALGORITHM_VERSION = "2.0"
 
 
 def default_thresholds_for_model(model_name: str) -> tuple[float, float]:
@@ -61,7 +62,8 @@ class IncrementalEventClusterer:
         db_path: str | Path | None = None,
         similarity_threshold: Optional[float] = None,
         rep_min_similarity: Optional[float] = None,
-        window_hours: int = 96,
+        window_hours: int = 72,
+        research_window_hours: int = 168,
         max_active_candidates: int = 300,
     ):
         self.embedding_service = embedding_service or EmbeddingService(db_path=db_path)
@@ -70,6 +72,7 @@ class IncrementalEventClusterer:
         self.similarity_threshold = float(def_sim if similarity_threshold is None else similarity_threshold)
         self.rep_min_similarity = float(def_rep if rep_min_similarity is None else rep_min_similarity)
         self.window_hours = max(1, int(window_hours))
+        self.research_window_hours = max(self.window_hours, int(research_window_hours))
         self.max_active_candidates = max(1, int(max_active_candidates))
 
     def assign_article(
@@ -163,9 +166,6 @@ class IncrementalEventClusterer:
                         rep_vec = deserialize_vector(row["rep_blob"], provider.dimension)
                         rep_sim = cosine_similarity(vec, rep_vec)
 
-                    if rep_sim < self.rep_min_similarity:
-                        continue
-
                     evt_signals = extract_event_signals(
                         {
                             "title": row["rep_title"] or row["event_title"],
@@ -178,8 +178,32 @@ class IncrementalEventClusterer:
                     if not compat["compatible"]:
                         continue
 
+                    # Temporal compatibility check (72h default, 168h for research or explicit model/arXiv match)
+                    temp = evaluate_temporal_compatibility(
+                        pub_ts,
+                        row["first_seen_at"],
+                        row["last_seen_at"],
+                        base_window_hours=self.window_hours,
+                        research_window_hours=self.research_window_hours,
+                        is_research=bool(art_signals.get("is_research") or evt_signals.get("is_research")),
+                        has_explicit_match=bool(compat.get("explicit_match")),
+                    )
+                    if not temp["compatible"]:
+                        continue
+
+                    # Cluster cohesion / abnormal growth guard for larger clusters
+                    article_count = int(row["article_count"] or 1)
+                    eff_rep_min = self.rep_min_similarity
+                    eff_sim_min = self.similarity_threshold
+                    if article_count >= 5 and not compat.get("explicit_match"):
+                        eff_rep_min = min(0.95, eff_rep_min + 0.04)
+                        eff_sim_min = min(0.95, eff_sim_min + min(0.05, 0.01 * (article_count - 4)))
+
+                    if rep_sim < eff_rep_min:
+                        continue
+
                     adjusted = cent_sim + compat["score_bonus"]
-                    if adjusted >= self.similarity_threshold and adjusted > best_score:
+                    if adjusted >= eff_sim_min and adjusted > best_score:
                         best_score = adjusted
                         best_event = {
                             "row": row,

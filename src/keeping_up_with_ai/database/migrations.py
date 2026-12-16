@@ -519,6 +519,52 @@ def _migration_008_event_analysis_jobs(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migration_009_recluster_versioning(conn: sqlite3.Connection) -> None:
+    """Add `clustering_runs`, `event_recluster_map`, and `events.clustering_run_id`."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS clustering_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_uuid TEXT NOT NULL UNIQUE,
+            algorithm_version TEXT NOT NULL,
+            model_name TEXT NOT NULL,
+            model_revision TEXT NOT NULL,
+            similarity_threshold REAL NOT NULL,
+            rep_min_similarity REAL NOT NULL,
+            window_hours INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'staged',
+            article_count INTEGER NOT NULL DEFAULT 0,
+            event_count INTEGER NOT NULL DEFAULT 0,
+            largest_cluster_size INTEGER NOT NULL DEFAULT 0,
+            notes TEXT DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            promoted_at TIMESTAMP
+        )
+        """
+    )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS event_recluster_map (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER NOT NULL,
+            old_event_id INTEGER,
+            new_event_id INTEGER NOT NULL,
+            article_id INTEGER NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(run_id) REFERENCES clustering_runs(id) ON DELETE CASCADE,
+            FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_recluster_map_run ON event_recluster_map(run_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_recluster_map_old ON event_recluster_map(old_event_id)")
+
+    existing_ev = {row[1] for row in conn.execute("PRAGMA table_info(events)").fetchall()}
+    if "clustering_run_id" not in existing_ev:
+        conn.execute("ALTER TABLE events ADD COLUMN clustering_run_id INTEGER")
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_pipeline_queue_and_delivery_columns", _migration_001_queue_and_delivery_columns),
     (2, "002_orphan_audit_and_fk_repair", _migration_002_orphan_audit_and_fk_repair),
@@ -528,6 +574,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (6, "006_llm_routing_quota_and_cache", _migration_006_llm_routing_quota_and_cache),
     (7, "007_event_intelligence", _migration_007_event_intelligence),
     (8, "008_event_analysis_jobs", _migration_008_event_analysis_jobs),
+    (9, "009_recluster_versioning", _migration_009_recluster_versioning),
 ]
 
 
