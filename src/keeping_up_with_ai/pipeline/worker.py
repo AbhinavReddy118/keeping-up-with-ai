@@ -23,6 +23,7 @@ from keeping_up_with_ai.database.connection import db_session
 from keeping_up_with_ai.ingestion.enricher import enrich_article
 from keeping_up_with_ai.llm.batch import BatchProcessor
 from keeping_up_with_ai.llm.laya_shadow import is_laya_active, run_laya_shadow_triage
+from keeping_up_with_ai.llm.readiness import ProviderReadinessChecker
 from keeping_up_with_ai.pipeline.jobs import (
     claim_next_analysis_job,
     complete_analysis_job,
@@ -65,9 +66,23 @@ class AnalysisWorker:
             max_retries=0,  # Queue handles bounded retries with backoff across cycles
             db_path=str(self.db_path) if self.db_path is not None else None,
         )
+        self.readiness_checker = ProviderReadinessChecker(
+            db_path=str(self.db_path) if self.db_path is not None else None
+        )
 
     def process_one(self) -> Optional[dict[str, Any]]:
         """Claim and process a single queued job. Returns summary dict or None if queue empty."""
+        readiness = self.readiness_checker.check(self.batch_processor.provider)
+        if not readiness["ready"]:
+            logger.warning(
+                "[WORKER %s] Provider %s not ready (%s): %s",
+                self.worker_id,
+                readiness["provider"],
+                readiness["status"],
+                readiness["reason"],
+            )
+            return None
+
         job = claim_next_analysis_job(
             self.worker_id,
             lease_seconds=self.lease_seconds,

@@ -26,7 +26,9 @@ from keeping_up_with_ai.pipeline.state import (
     STAGE_FAILED,
     STAGE_NEW,
     STAGE_RETRY_WAIT,
+    STAGE_WAITING_PROVIDER,
     compute_retry_delay_seconds,
+    is_infrastructure_outage_error,
     is_transient_error,
 )
 
@@ -125,7 +127,7 @@ def claim_next_analysis_job(
               AND (p.next_retry_at IS NULL OR p.next_retry_at <= CURRENT_TIMESTAMP)
               AND (an.id IS NULL OR an.status != 'completed')
             ORDER BY
-                p.priority DESC,
+                (p.priority + MIN(10, MAX(0, CAST((julianday('now') - julianday(COALESCE(p.created_at, CURRENT_TIMESTAMP))) * 2 AS INTEGER)))) DESC,
                 CASE WHEN a.published_at IS NULL OR trim(a.published_at) = '' THEN 1 ELSE 0 END,
                 a.published_at DESC,
                 a.id DESC
@@ -285,17 +287,27 @@ def fail_analysis_job(
             return None
 
         prev_attempts = int(row["analysis_attempts"])
-        new_attempts = prev_attempts + max(1, attempts)
+        infra_outage = isinstance(error, Exception) and is_infrastructure_outage_error(error)
 
-        if transient and new_attempts <= max_retries:
-            delay = compute_retry_delay_seconds(new_attempts, base_seconds=base_backoff_seconds)
+        if infra_outage:
+            # Provider outages must NOT exhaust the article's analysis-quality retry budget.
+            delay = min(300, compute_retry_delay_seconds(1, base_seconds=base_backoff_seconds))
             next_retry = (datetime.now(timezone.utc) + timedelta(seconds=delay)).strftime(
                 "%Y-%m-%d %H:%M:%S"
             )
-            target_stage = STAGE_RETRY_WAIT
+            target_stage = STAGE_WAITING_PROVIDER
+            new_attempts = prev_attempts
         else:
-            next_retry = None
-            target_stage = STAGE_FAILED
+            new_attempts = prev_attempts + max(1, attempts)
+            if transient and new_attempts <= max_retries:
+                delay = compute_retry_delay_seconds(new_attempts, base_seconds=base_backoff_seconds)
+                next_retry = (datetime.now(timezone.utc) + timedelta(seconds=delay)).strftime(
+                    "%Y-%m-%d %H:%M:%S"
+                )
+                target_stage = STAGE_RETRY_WAIT
+            else:
+                next_retry = None
+                target_stage = STAGE_FAILED
 
         c.execute(
             """
