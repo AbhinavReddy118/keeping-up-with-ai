@@ -1,0 +1,56 @@
+{
+  "version": "4.3.0",
+  "provenance": "deterministic_ci_fixture",
+  "articles": [
+    {
+      "id": "gold_launch_1",
+      "title": "OpenAI introduces GPT-6 Astra with native tool verification",
+      "source": "OpenAI News",
+      "published_at": "2026-12-15T10:00:00Z",
+      "summary": "OpenAI today introduced GPT-6 Astra with improved tool verification, lower hallucination rates, and faster reasoning across coding benchmarks.",
+      "expected_sufficient": true,
+      "expected_importance_tier": "high",
+      "event_group": "evt_gpt6_astra"
+    },
+    {
+      "id": "gold_launch_2",
+      "title": "OpenAI launches GPT-6 Astra for enterprise API developers",
+      "source": "TechCrunch AI",
+      "published_at": "2026-12-15T12:00:00Z",
+      "summary": "Following its announcement, OpenAI made GPT-6 Astra available in the API with structured outputs and enterprise verification controls.",
+      "expected_sufficient": true,
+      "expected_importance_tier": "high",
+      "event_group": "evt_gpt6_astra"
+    },
+    {
+      "id": "gold_sec_1",
+      "title": "Critical zero-day vulnerability disclosed in OpenAI plugin sandbox",
+      "source": "Hacker News AI",
+      "published_at": "2026-12-15T13:00:00Z",
+      "summary": "Security researchers disclosed a critical sandbox escape vulnerability affecting legacy plugin runners, prompting an immediate patch.",
+      "expected_sufficient": true,
+      "expected_importance_tier": "high",
+      "event_group": "evt_openai_sec"
+    },
+    {
+      "id": "gold_research_1",
+      "title": "arXiv:2612.01234 Efficient KV-Cache Compression for Edge Transformers",
+      "source": "arXiv CS.AI Papers",
+      "published_at": "2026-12-14T08:00:00Z",
+      "summary": "We present a quantized KV-cache compression method that reduces transformer memory bandwidth by 3.2x on 4-core CPU devices without accuracy loss.",
+      "expected_sufficient": true,
+      "expected_importance_tier": "medium",
+      "event_group": "evt_kv_cache"
+    },
+    {
+      "id": "gold_incomplete_1",
+      "title": "Show HN: Minimalist local AI digest",
+      "source": "Hacker News AI",
+      "published_at": "2026-12-15T14:00:00Z",
+      "summary": "Article URL: https://example.com/hn-demo Comments URL: https://news.ycombinator.com/item?id=55555 Points: 42 # Comments: 9",
+      "expected_sufficient": false,
+      "expected_importance_tier": "unknown",
+      "event_group": "evt_incomplete_hn"
+    }
+  ]
+}

@@ -1,0 +1,221 @@
+{
+  "snapshot_integrity_ok": true,
+  "active_db_metrics": {
+    "articles": {
+      "total": 2564,
+      "quarantined": 1399,
+      "queued_total": 1165,
+      "stages": {
+        "ANALYZED": 1,
+        "DELIVERY_DISABLED": 48,
+        "NEW": 1056,
+        "RETRY_WAIT": 60
+      },
+      "awaiting_analysis": 1116,
+      "waiting_provider": 0,
+      "retry_wait": 60,
+      "insufficient_content": 0,
+      "insufficient_content_rate": 0.0
+    },
+    "enrichment": {
+      "counts": {
+        "enriched": 61,
+        "failed": 6,
+        "not_needed": 42,
+        "pending": 2455
+      },
+      "failure_rate": 0.055
+    },
+    "events": {
+      "event_count": 1,
+      "largest_cluster_size": 230,
+      "cluster_size_distribution": {
+        "230": 1
+      },
+      "mean_cohesion": 0.7678
+    },
+    "providers": [],
+    "sources": [
+      {
+        "source_name": "Google DeepMind Blog",
+        "last_success_at": "2026-12-15 15:32:23",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Google Research Blog",
+        "last_success_at": "2026-12-15 15:32:25",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Hacker News AI",
+        "last_success_at": "2026-12-15 15:32:36",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Hugging Face Blog",
+        "last_success_at": "2026-12-15 15:32:29",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Hugging Face Transformers Releases",
+        "last_success_at": "2026-12-15 15:32:33",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "MIT Tech Review AI",
+        "last_success_at": "2026-12-15 15:32:34",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Microsoft Research",
+        "last_success_at": "2026-12-15 15:32:28",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Ollama Releases",
+        "last_success_at": "2026-12-15 15:32:31",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "OpenAI News",
+        "last_success_at": "2026-12-15 15:32:20",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "TechCrunch AI",
+        "last_success_at": "2026-12-15 15:32:34",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "arXiv CS.AI Papers",
+        "last_success_at": "2026-12-15 05:45:26",
+        "consecutive_failures": 0,
+        "last_error": null
+      }
+    ],
+    "throughput": {
+      "completed_last_24h": 38,
+      "estimated_backlog_hours": 704.84
+    }
+  },
+  "reclustered_preview_metrics": {
+    "articles": {
+      "total": 2564,
+      "quarantined": 1399,
+      "queued_total": 1165,
+      "stages": {
+        "ANALYZED": 1,
+        "DELIVERY_DISABLED": 48,
+        "NEW": 1056,
+        "RETRY_WAIT": 60
+      },
+      "awaiting_analysis": 1116,
+      "waiting_provider": 0,
+      "retry_wait": 60,
+      "insufficient_content": 0,
+      "insufficient_content_rate": 0.0
+    },
+    "enrichment": {
+      "counts": {
+        "enriched": 61,
+        "failed": 6,
+        "not_needed": 42,
+        "pending": 2455
+      },
+      "failure_rate": 0.055
+    },
+    "events": {
+      "event_count": 218,
+      "largest_cluster_size": 7,
+      "cluster_size_distribution": {
+        "1": 211,
+        "2": 6,
+        "7": 1
+      },
+      "mean_cohesion": 0.7954
+    },
+    "providers": [],
+    "sources": [
+      {
+        "source_name": "Google DeepMind Blog",
+        "last_success_at": "2026-12-15 15:32:23",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Google Research Blog",
+        "last_success_at": "2026-12-15 15:32:25",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Hacker News AI",
+        "last_success_at": "2026-12-15 15:32:36",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Hugging Face Blog",
+        "last_success_at": "2026-12-15 15:32:29",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Hugging Face Transformers Releases",
+        "last_success_at": "2026-12-15 15:32:33",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "MIT Tech Review AI",
+        "last_success_at": "2026-12-15 15:32:34",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Microsoft Research",
+        "last_success_at": "2026-12-15 15:32:28",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "Ollama Releases",
+        "last_success_at": "2026-12-15 15:32:31",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "OpenAI News",
+        "last_success_at": "2026-12-15 15:32:20",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "TechCrunch AI",
+        "last_success_at": "2026-12-15 15:32:34",
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      {
+        "source_name": "arXiv CS.AI Papers",
+        "last_success_at": "2026-12-15 05:45:26",
+        "consecutive_failures": 0,
+        "last_error": null
+      }
+    ],
+    "throughput": {
+      "completed_last_24h": 38,
+      "estimated_backlog_hours": 704.84
+    }
+  }
+}
