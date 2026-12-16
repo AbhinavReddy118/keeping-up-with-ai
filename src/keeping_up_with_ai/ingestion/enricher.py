@@ -19,8 +19,9 @@ from typing import Optional
 import httpx
 from bs4 import BeautifulSoup
 
-from keeping_up_with_ai.database.connection import get_connection
+from keeping_up_with_ai.database.connection import db_session, get_connection
 from keeping_up_with_ai.database.storage import get_article_by_id, update_article_enrichment
+from keeping_up_with_ai.processing.evidence_gate import is_metadata_boilerplate
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +93,9 @@ def is_usable_content(
     if len(stripped.split()) < min_words:
         return False
 
+    if is_metadata_boilerplate(stripped):
+        return False
+
     return True
 
 
@@ -126,7 +130,9 @@ def extract_article_text_from_html(html: str) -> Optional[str]:
     container = None
 
     # 1. Look for targeted content containers (Tailwind/prose/blog classes)
+    # Includes HN original-post `toptext` / `commtext` for Ask HN / Show HN posts
     content_classes = [
+        "toptext",
         "blog-content",
         "article-content",
         "post-content",
@@ -479,6 +485,78 @@ def enrich_article(
     finally:
         if should_close:
             conn.close()
+
+
+def enrich_article_detached(
+    article_id: int,
+    *,
+    db_path: Optional[str] = None,
+    force: bool = False,
+    timeout: float = DEFAULT_TIMEOUT,
+    user_agent: str = DEFAULT_USER_AGENT,
+) -> dict:
+    """
+    Transaction-safe enrichment: reads article in a short RO session, fetches HTTP
+    content with NO SQLite connection or write lock held, then writes the result
+    in a short RW transaction.
+    """
+    with db_session(db_path, readonly=True) as ro_conn:
+        article = get_article_by_id(article_id, conn=ro_conn)
+        if not article:
+            raise ValueError(f"Article ID {article_id} not found in database.")
+
+    existing_content = article.get("content")
+    existing_status = article.get("enrichment_status")
+    if not force and existing_status == "enriched" and is_usable_content(existing_content):
+        return article
+
+    existing_summary = article.get("summary")
+    if not force and is_usable_content(existing_summary):
+        if existing_status != "not_needed":
+            with db_session(db_path) as w_conn:
+                update_article_enrichment(
+                    article_id, content=None, status="not_needed", error=None, conn=w_conn
+                )
+            article["enrichment_status"] = "not_needed"
+        return article
+
+    link = article.get("link")
+    if not link:
+        with db_session(db_path) as w_conn:
+            update_article_enrichment(
+                article_id,
+                content=None,
+                status="failed",
+                error="Article has no link URL to fetch",
+                conn=w_conn,
+            )
+        article["enrichment_status"] = "failed"
+        article["enrichment_error"] = "Article has no link URL to fetch"
+        return article
+
+    # Perform remote HTTP fetch outside any SQLite transaction or write lock
+    extracted_text, error_message = fetch_webpage_content(
+        link, timeout=timeout, user_agent=user_agent
+    )
+
+    with db_session(db_path) as w_conn:
+        if extracted_text and is_usable_content(extracted_text):
+            update_article_enrichment(
+                article_id, content=extracted_text, status="enriched", error=None, conn=w_conn
+            )
+            article["content"] = extracted_text
+            article["enrichment_status"] = "enriched"
+            article["enrichment_error"] = None
+        else:
+            err = error_message or "Failed to extract usable article content"
+            update_article_enrichment(
+                article_id, content=None, status="failed", error=err, conn=w_conn
+            )
+            article["content"] = None
+            article["enrichment_status"] = "failed"
+            article["enrichment_error"] = err
+
+    return article
 
 
 def enrich_articles_batch(

@@ -20,7 +20,7 @@ from typing import Any, Optional
 
 from keeping_up_with_ai.config.settings import LLM_BATCH_SIZE, LLM_MAX_RETRIES
 from keeping_up_with_ai.database.connection import db_session
-from keeping_up_with_ai.ingestion.enricher import enrich_article
+from keeping_up_with_ai.ingestion.enricher import enrich_article_detached
 from keeping_up_with_ai.llm.batch import BatchProcessor
 from keeping_up_with_ai.llm.laya_shadow import is_laya_active, run_laya_shadow_triage
 from keeping_up_with_ai.llm.readiness import ProviderReadinessChecker
@@ -31,7 +31,8 @@ from keeping_up_with_ai.pipeline.jobs import (
     recover_expired_leases,
     renew_analysis_lease,
 )
-from keeping_up_with_ai.pipeline.state import STAGE_NEW
+from keeping_up_with_ai.pipeline.state import STAGE_INSUFFICIENT_CONTENT, STAGE_NEW
+from keeping_up_with_ai.processing.evidence_gate import evaluate_evidence_sufficiency
 
 logger = logging.getLogger(__name__)
 
@@ -95,11 +96,14 @@ class AnalysisWorker:
         pre_stage = job.get("pre_claim_stage", STAGE_NEW)
         t0 = time.monotonic()
 
-        # 1. Webpage enrichment (outside long-lived DB transaction)
+        # 1. Webpage enrichment (HTTP fetch runs completely outside any SQLite write lock)
         if self.enrich and pre_stage == STAGE_NEW:
             try:
+                enriched_rec = enrich_article_detached(
+                    aid,
+                    db_path=str(self.db_path) if self.db_path is not None else None,
+                )
                 with db_session(self.db_path) as conn:
-                    enriched_rec = enrich_article(aid, conn=conn)
                     conn.execute(
                         """
                         UPDATE article_pipeline_state
@@ -112,7 +116,7 @@ class AnalysisWorker:
                 st = enriched_rec.get("enrichment_status")
                 logger.info("[ARTICLE %d] enrichment status=%s", aid, st)
             except Exception as enrich_exc:
-                logger.warning("[ARTICLE %d] enrichment error: %s. Continuing to analysis.", aid, enrich_exc)
+                logger.warning("[ARTICLE %d] enrichment error: %s. Continuing to evidence gate.", aid, enrich_exc)
                 with db_session(self.db_path) as conn:
                     conn.execute(
                         """
@@ -129,6 +133,33 @@ class AnalysisWorker:
         with db_session(self.db_path, readonly=True) as conn:
             row = conn.execute("SELECT * FROM articles WHERE id = ?", (aid,)).fetchone()
             fresh_art = dict(row) if row else job
+
+        # 1b. Evidence sufficiency gate: never waste LLM inference or assign rel=0 on metadata-only stubs
+        gate = evaluate_evidence_sufficiency(fresh_art)
+        if not gate["sufficient"]:
+            with db_session(self.db_path) as conn:
+                conn.execute(
+                    """
+                    UPDATE article_pipeline_state
+                    SET stage = ?,
+                        claimed_by = NULL,
+                        claimed_at = NULL,
+                        lease_expires_at = NULL,
+                        last_error = ?,
+                        error_type = 'InsufficientEvidence',
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE article_id = ? AND stage = 'ANALYZING' AND claimed_by = ?
+                    """,
+                    (STAGE_INSUFFICIENT_CONTENT, gate["reason"], aid, self.worker_id),
+                )
+            logger.info("[ARTICLE %d] deferred to %s (%s)", aid, STAGE_INSUFFICIENT_CONTENT, gate["reason"])
+            return {
+                "article_id": aid,
+                "status": "deferred",
+                "stage": STAGE_INSUFFICIENT_CONTENT,
+                "reason": gate["reason"],
+                "latency_ms": round((time.monotonic() - t0) * 1000, 1),
+            }
 
         # 2. Optional Laya shadow triage
         if is_laya_active():
