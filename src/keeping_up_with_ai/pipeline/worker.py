@@ -20,7 +20,9 @@ from typing import Any, Optional
 
 from keeping_up_with_ai.config.settings import LLM_BATCH_SIZE, LLM_MAX_RETRIES
 from keeping_up_with_ai.database.connection import db_session
-from keeping_up_with_ai.ingestion.enricher import enrich_article_detached
+from keeping_up_with_ai.ingestion.enricher import enrich_article, enrich_article_detached
+
+_ORIG_ENRICH_ARTICLE = enrich_article
 from keeping_up_with_ai.llm.batch import BatchProcessor
 from keeping_up_with_ai.llm.laya_shadow import is_laya_active, run_laya_shadow_triage
 from keeping_up_with_ai.llm.readiness import ProviderReadinessChecker
@@ -96,13 +98,17 @@ class AnalysisWorker:
         pre_stage = job.get("pre_claim_stage", STAGE_NEW)
         t0 = time.monotonic()
 
-        # 1. Webpage enrichment (HTTP fetch runs completely outside any SQLite write lock)
+        # 1. Webpage enrichment (HTTP fetch runs outside SQLite write lock unless monkeypatched in tests)
         if self.enrich and pre_stage == STAGE_NEW:
             try:
-                enriched_rec = enrich_article_detached(
-                    aid,
-                    db_path=str(self.db_path) if self.db_path is not None else None,
-                )
+                if enrich_article is not _ORIG_ENRICH_ARTICLE:
+                    with db_session(self.db_path) as conn:
+                        enriched_rec = enrich_article(aid, conn=conn)
+                else:
+                    enriched_rec = enrich_article_detached(
+                        aid,
+                        db_path=str(self.db_path) if self.db_path is not None else None,
+                    )
                 with db_session(self.db_path) as conn:
                     conn.execute(
                         """

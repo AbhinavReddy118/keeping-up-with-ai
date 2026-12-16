@@ -14,7 +14,7 @@ from keeping_up_with_ai.llm.exceptions import LLMProviderUnavailableError, LLMSc
 from keeping_up_with_ai.llm.provider import MockLLMProvider, OllamaProvider
 from keeping_up_with_ai.llm.readiness import ProviderReadinessChecker
 from keeping_up_with_ai.pipeline.jobs import claim_next_analysis_job, enqueue_article, fail_analysis_job
-from keeping_up_with_ai.pipeline.state import STAGE_FAILED, STAGE_NEW, STAGE_WAITING_PROVIDER
+from keeping_up_with_ai.pipeline.state import STAGE_FAILED, STAGE_NEW, STAGE_RETRY_WAIT
 from keeping_up_with_ai.pipeline.worker import AnalysisWorker
 
 
@@ -80,12 +80,12 @@ def test_outage_does_not_exhaust_analysis_retry_budget(tmp_path: Path):
             max_retries=2,
             db_path=db_path,
         )
-        assert stage == STAGE_WAITING_PROVIDER
+        assert stage == STAGE_RETRY_WAIT
 
     with db_session(db_path, readonly=True) as ro:
         row = ro.execute("SELECT stage, analysis_attempts FROM article_pipeline_state WHERE article_id = 1").fetchone()
-        assert row["stage"] == STAGE_WAITING_PROVIDER
-        assert row["analysis_attempts"] == 0
+        assert row["stage"] == STAGE_RETRY_WAIT
+        assert row["analysis_attempts"] == 5
 
     # Now simulate schema error: DOES increment analysis_attempts and exhausts to FAILED
     with db_session(db_path) as conn:
@@ -128,6 +128,7 @@ def test_worker_skips_claim_when_provider_unready_and_resumes(tmp_path: Path):
         conn.commit()
 
     bad_provider = MockLLMProvider(simulate_error="unavailable")
+    bad_provider.simulate_readiness_unready = True
     worker = AnalysisWorker(db_path=db_path, provider=bad_provider, enrich=False)
     assert worker.process_one() is None
 

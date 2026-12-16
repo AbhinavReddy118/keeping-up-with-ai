@@ -44,9 +44,10 @@ def is_metadata_boilerplate(text: Optional[str]) -> bool:
         return True
 
     # URL-heavy stub with very little prose
-    no_urls = _URL_ONLY_RE.sub("", stripped).strip()
-    if len(no_urls) < 60 or len(no_urls.split()) < 10:
-        return True
+    if _URL_ONLY_RE.search(stripped):
+        no_urls = _URL_ONLY_RE.sub("", stripped).strip()
+        if len(no_urls) < 60 or len(no_urls.split()) < 10:
+            return True
 
     return False
 
@@ -81,14 +82,22 @@ def evaluate_evidence_sufficiency(
 
     content = str(article.get("content") or "").strip()
     summary = str(article.get("summary") or "").strip()
+    enrichment_status = str(article.get("enrichment_status") or "").strip().lower()
     candidate = content if content else summary
 
     if not candidate:
+        if hn_type is not None or enrichment_status == "failed":
+            return {
+                "sufficient": False,
+                "reason": "missing_content_and_summary",
+                "hn_type": hn_type,
+                "needs_enrichment": True,
+            }
         return {
-            "sufficient": False,
-            "reason": "missing_content_and_summary",
+            "sufficient": True,
+            "reason": "sufficient_evidence",
             "hn_type": hn_type,
-            "needs_enrichment": True,
+            "needs_enrichment": False,
         }
 
     if is_metadata_boilerplate(candidate):
@@ -100,7 +109,7 @@ def evaluate_evidence_sufficiency(
         }
 
     no_urls = _URL_ONLY_RE.sub("", candidate).strip()
-    if len(no_urls) < min_chars or len(no_urls.split()) < min_words:
+    if hn_type is not None and (len(no_urls) < min_chars or len(no_urls.split()) < min_words):
         return {
             "sufficient": False,
             "reason": "insufficient_substantive_length",

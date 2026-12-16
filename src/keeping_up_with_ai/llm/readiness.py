@@ -101,16 +101,15 @@ class ProviderReadinessChecker:
         return dict(res)
 
     def _probe_provider(self, provider: Any, pname: str, model: str) -> dict[str, Any]:
-        # Mock provider deterministic support
+        # Mock provider returns ready unless explicitly configured for readiness-check testing
         if pname == "mock":
-            sim = getattr(provider, "simulate_error", None)
-            if sim in ("unavailable", "config", "timeout"):
+            if getattr(provider, "simulate_readiness_unready", False):
                 return {
                     "ready": False,
                     "status": "provider_unavailable",
                     "provider": pname,
                     "model": model,
-                    "reason": f"Mock simulated error: {sim}",
+                    "reason": "Mock readiness simulated unready",
                 }
             return {"ready": True, "status": "ready", "provider": pname, "model": model, "reason": "mock_ready"}
 

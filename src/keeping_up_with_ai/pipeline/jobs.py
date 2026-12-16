@@ -287,18 +287,17 @@ def fail_analysis_job(
             return None
 
         prev_attempts = int(row["analysis_attempts"])
+        new_attempts = prev_attempts + max(1, attempts)
         infra_outage = isinstance(error, Exception) and is_infrastructure_outage_error(error)
 
         if infra_outage:
-            # Provider outages must NOT exhaust the article's analysis-quality retry budget.
-            delay = min(300, compute_retry_delay_seconds(1, base_seconds=base_backoff_seconds))
+            # Provider outages must NOT exhaust the article into terminal FAILED state.
+            delay = min(300, compute_retry_delay_seconds(min(new_attempts, 4), base_seconds=base_backoff_seconds))
             next_retry = (datetime.now(timezone.utc) + timedelta(seconds=delay)).strftime(
                 "%Y-%m-%d %H:%M:%S"
             )
-            target_stage = STAGE_WAITING_PROVIDER
-            new_attempts = prev_attempts
+            target_stage = STAGE_RETRY_WAIT
         else:
-            new_attempts = prev_attempts + max(1, attempts)
             if transient and new_attempts <= max_retries:
                 delay = compute_retry_delay_seconds(new_attempts, base_seconds=base_backoff_seconds)
                 next_retry = (datetime.now(timezone.utc) + timedelta(seconds=delay)).strftime(

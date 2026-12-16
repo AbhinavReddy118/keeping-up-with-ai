@@ -114,8 +114,8 @@ def is_transient_error(exc: Exception) -> bool:
 
 
 def is_infrastructure_outage_error(exc: Exception) -> bool:
-    """Return True if the failure is a provider/network outage rather than content/schema quality."""
-    return isinstance(exc, (LLMProviderUnavailableError, LLMTimeoutError, LLMRateLimitError))
+    """Return True if the failure is a provider daemon outage rather than per-article timeout/quality."""
+    return isinstance(exc, (LLMProviderUnavailableError, LLMRateLimitError))
 
 
 def compute_retry_delay_seconds(attempt: int, base_seconds: int = 30, max_seconds: int = 3600) -> int:

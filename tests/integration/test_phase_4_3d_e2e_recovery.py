@@ -49,7 +49,9 @@ def test_e2e_pipeline_recovery_evidence_gate_dashboard_and_observability(tmp_pat
         clusterer.assign_article(r)
 
     # 2. Simulate Ollama outage -> worker skips claiming without burning retries
-    outage_worker = AnalysisWorker(db_path=db_path, provider=MockLLMProvider(simulate_error="unavailable"), enrich=False)
+    outage_provider = MockLLMProvider(simulate_error="unavailable")
+    outage_provider.simulate_readiness_unready = True
+    outage_worker = AnalysisWorker(db_path=db_path, provider=outage_provider, enrich=False)
     assert outage_worker.process_one() is None
 
     # 3. Simulate crash midway through job (expired lease) -> recovered cleanly
