@@ -33,3 +33,8 @@ Read-only inspection of `data/news_digest.db` confirmed:
 ### B. Human Review Dataset (`Task A2`)
 - Created `evaluation/phase_4_3/datasets/event_pair_review.csv` (`240` prediction-blind pairs with blank `human_same_event` / `human_notes`) and `event_pair_provisional_ai.csv` (`label_provenance = ai_assisted_provisional`).
 - **Limitation:** Independent human labels are still pending, so real-world BGE precision/recall cannot yet be claimed as independently ground-truthed.
+
+### C. Phase 4.3e Balanced Evaluation (`120` pairs: `60` positive / `60` hard-negative, `BAAI/bge-small-en-v1.5`)
+Evaluated by `evaluation/phase_4_3/evaluate_balanced_clustering.py` (`evaluation/phase_4_3/results/phase_4_3e_balanced_eval.json`):
+- **Uncalibrated `(0.62, 0.50)`:** Overall Precision `0.7532`, Recall `0.9667`, F1 `0.8467`, False Merges `19`, Largest Cluster `39` (`held_out` Precision `0.1818`).
+- **Calibrated `(0.80, 0.68, 72h + guards)`:** Overall Precision `0.9649`, Recall `0.9167`, F1 `0.9402`, False Merges `2`, Largest Cluster `6` (`held_out` Precision `1.0000`, `0` false merges).

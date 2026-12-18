@@ -65,13 +65,25 @@ def create_consistent_backup(source_db: str | Path, backup_path: str | Path) -> 
 
 
 def restore_from_backup(backup_path: str | Path, target_db: str | Path) -> dict[str, Any]:
-    """Atomically restore `target_db` from a verified SQLite backup."""
+    """Atomically restore `target_db` from a verified SQLite backup with clean WAL checkpoint."""
     bkp_path = Path(backup_path)
     tgt_path = Path(target_db)
+    if not bkp_path.exists():
+        raise FileNotFoundError(f"Backup file does not exist: {bkp_path}")
+
     tmp_path = tgt_path.with_suffix(".restore_tmp.db")
     info = create_consistent_backup(bkp_path, tmp_path)
+
+    # Ensure tmp_path has no pending WAL frames before atomic replace
+    chk_conn = sqlite3.connect(str(tmp_path))
+    try:
+        chk_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        chk_conn.execute("PRAGMA journal_mode=DELETE")
+        chk_conn.commit()
+    finally:
+        chk_conn.close()
+
     os.replace(tmp_path, tgt_path)
-    # Remove stale WAL/SHM sidecars if present after full DB replacement
     for ext in ("-wal", "-shm"):
         sidecar = Path(str(tgt_path) + ext)
         if sidecar.exists():
@@ -275,16 +287,52 @@ def rebuild_clusters_in_isolated_copy(
     }
 
 
+def _db_watermarks(db_path: str | Path) -> dict[str, int]:
+    with db_session(db_path, readonly=True) as ro:
+        articles = int(ro.execute("SELECT COUNT(*) FROM articles").fetchone()[0])
+        max_aid = int(ro.execute("SELECT COALESCE(MAX(id), 0) FROM articles").fetchone()[0])
+        analyses = int(ro.execute("SELECT COUNT(*) FROM article_analysis").fetchone()[0])
+        deliveries = int(ro.execute("SELECT COUNT(*) FROM event_deliveries").fetchone()[0])
+    return {
+        "articles": articles,
+        "max_article_id": max_aid,
+        "analyses": analyses,
+        "deliveries": deliveries,
+    }
+
+
 def promote_reclustered_db(
     isolated_db: str | Path,
     active_db: str | Path,
     *,
     backup_dir: str | Path,
+    confirm_promote: bool = False,
 ) -> dict[str, Any]:
     """
     Atomically promote a verified `isolated_db` to `active_db` after creating
     a verified rollback backup in `backup_dir`.
+
+    Safety gates:
+    - Requires `confirm_promote=True`.
+    - Refuses promotion if `active_db` has newer articles, analyses, or deliveries
+      than `isolated_db` (preventing stale-snapshot data loss).
     """
+    if not confirm_promote:
+        raise ValueError("Explicit confirm_promote=True is required before modifying active_db.")
+
+    active_wm = _db_watermarks(active_db)
+    iso_wm = _db_watermarks(isolated_db)
+    if (
+        active_wm["articles"] > iso_wm["articles"]
+        or active_wm["max_article_id"] > iso_wm["max_article_id"]
+        or active_wm["analyses"] > iso_wm["analyses"]
+        or active_wm["deliveries"] > iso_wm["deliveries"]
+    ):
+        raise RuntimeError(
+            f"Refusing to promote stale isolated_db ({iso_wm}) over newer active_db ({active_wm}). "
+            "Use recluster_with_verified_backup() instead."
+        )
+
     bkp_path = Path(backup_dir) / f"pre_recluster_{uuid.uuid4().hex[:8]}.db"
     bkp_info = create_consistent_backup(active_db, bkp_path)
 
@@ -301,4 +349,42 @@ def promote_reclustered_db(
     return {
         "backup": bkp_info,
         "promoted": restore_info,
+        "watermarks": {"before": active_wm, "after": _db_watermarks(active_db)},
     }
+
+
+def recluster_with_verified_backup(
+    active_db: str | Path,
+    *,
+    backup_dir: str | Path,
+    confirm_promote: bool = False,
+    similarity_threshold: Optional[float] = None,
+    rep_min_similarity: Optional[float] = None,
+    window_hours: int = 72,
+    research_window_hours: int = 168,
+) -> dict[str, Any]:
+    """
+    Safely rebuild clusters from the current `active_db` into a staged DB,
+    verify preservation invariants, and promote only if `confirm_promote=True`.
+    """
+    bkp_dir = Path(backup_dir)
+    bkp_dir.mkdir(parents=True, exist_ok=True)
+    staged_db = bkp_dir / f"staged_recluster_{uuid.uuid4().hex[:8]}.db"
+    summary = rebuild_clusters_in_isolated_copy(
+        active_db,
+        staged_db,
+        similarity_threshold=similarity_threshold,
+        rep_min_similarity=rep_min_similarity,
+        window_hours=window_hours,
+        research_window_hours=research_window_hours,
+    )
+    if not confirm_promote:
+        return {"did_promote": False, "staged_db": str(staged_db), "summary": summary}
+
+    promo = promote_reclustered_db(
+        staged_db,
+        active_db,
+        backup_dir=bkp_dir,
+        confirm_promote=True,
+    )
+    return {"did_promote": True, "summary": summary, **promo}

@@ -17,6 +17,7 @@ from keeping_up_with_ai.events.recluster import (
     create_consistent_backup,
     promote_reclustered_db,
     rebuild_clusters_in_isolated_copy,
+    recluster_with_verified_backup,
     restore_from_backup,
 )
 
@@ -94,8 +95,13 @@ def test_recluster_rebuild_promote_and_rollback_preserves_deliveries(tmp_path: P
     assert summary["preserved_articles"] == 2
     assert summary["remapped_deliveries"] == 2
 
+    # Safety gate: confirm_promote=False must refuse
+    import pytest
+    with pytest.raises(ValueError, match="confirm_promote=True"):
+        promote_reclustered_db(isolated_db, active_db, backup_dir=bkp_dir)
+
     # Promote & verify rollback
-    promo = promote_reclustered_db(isolated_db, active_db, backup_dir=bkp_dir)
+    promo = promote_reclustered_db(isolated_db, active_db, backup_dir=bkp_dir, confirm_promote=True)
     assert promo["promoted"]["integrity_ok"] is True
     with db_session(active_db, readonly=True) as ro:
         assert ro.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 2
@@ -105,3 +111,17 @@ def test_recluster_rebuild_promote_and_rollback_preserves_deliveries(tmp_path: P
     assert rb["integrity_ok"] is True
     with db_session(active_db, readonly=True) as ro:
         assert ro.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 1
+
+    # Stale-snapshot protection: if active_db gets a new article after isolated_db was built, promote refuses
+    with db_session(active_db) as conn:
+        conn.execute(
+            "INSERT INTO articles (id, title, summary, link, source, published_at) VALUES (3, 'Newer Article', 'Arrived after snapshot', 'https://ex.com/3', 'OpenAI News', '2026-12-16T00:00:00Z')"
+        )
+        conn.commit()
+    with pytest.raises(RuntimeError, match="stale isolated_db"):
+        promote_reclustered_db(isolated_db, active_db, backup_dir=bkp_dir, confirm_promote=True)
+
+    # recluster_with_verified_backup rebuilds from fresh active_db without losing article 3
+    res_fresh = recluster_with_verified_backup(active_db, backup_dir=bkp_dir, confirm_promote=True)
+    assert res_fresh["did_promote"] is True
+    assert res_fresh["watermarks"]["after"]["articles"] == 3

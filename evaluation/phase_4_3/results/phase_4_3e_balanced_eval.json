@@ -1,0 +1,114 @@
+{
+  "dataset": {
+    "path": "/Users/apple/Desktop/Projects/ai_news_digest_v2/evaluation/phase_4_3/datasets/balanced_event_pairs.csv",
+    "total_pairs": 120,
+    "positives": 60,
+    "negatives": 60
+  },
+  "mock_provider": {
+    "calibrated": {
+      "overall": {
+        "count": 120,
+        "tp": 18,
+        "fp_false_merges": 1,
+        "fn_false_splits": 42,
+        "tn": 59,
+        "precision": 0.9474,
+        "recall": 0.3,
+        "f1": 0.4557
+      },
+      "dev": {
+        "count": 103,
+        "tp": 18,
+        "fp_false_merges": 1,
+        "fn_false_splits": 40,
+        "tn": 44,
+        "precision": 0.9474,
+        "recall": 0.3103,
+        "f1": 0.4675
+      },
+      "held_out": {
+        "count": 17,
+        "tp": 0,
+        "fp_false_merges": 0,
+        "fn_false_splits": 2,
+        "tn": 15,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "cluster_count": 77,
+      "largest_cluster": 5
+    }
+  },
+  "bge_small_en_v1_5": {
+    "uncalibrated_062_050": {
+      "overall": {
+        "count": 120,
+        "tp": 58,
+        "fp_false_merges": 19,
+        "fn_false_splits": 2,
+        "tn": 41,
+        "precision": 0.7532,
+        "recall": 0.9667,
+        "f1": 0.8467
+      },
+      "dev": {
+        "count": 103,
+        "tp": 56,
+        "fp_false_merges": 10,
+        "fn_false_splits": 2,
+        "tn": 35,
+        "precision": 0.8485,
+        "recall": 0.9655,
+        "f1": 0.9032
+      },
+      "held_out": {
+        "count": 17,
+        "tp": 2,
+        "fp_false_merges": 9,
+        "fn_false_splits": 0,
+        "tn": 6,
+        "precision": 0.1818,
+        "recall": 1.0,
+        "f1": 0.3077
+      },
+      "cluster_count": 21,
+      "largest_cluster": 39
+    },
+    "calibrated_080_068_72h": {
+      "overall": {
+        "count": 120,
+        "tp": 55,
+        "fp_false_merges": 2,
+        "fn_false_splits": 5,
+        "tn": 58,
+        "precision": 0.9649,
+        "recall": 0.9167,
+        "f1": 0.9402
+      },
+      "dev": {
+        "count": 103,
+        "tp": 55,
+        "fp_false_merges": 2,
+        "fn_false_splits": 3,
+        "tn": 43,
+        "precision": 0.9649,
+        "recall": 0.9483,
+        "f1": 0.9565
+      },
+      "held_out": {
+        "count": 17,
+        "tp": 0,
+        "fp_false_merges": 0,
+        "fn_false_splits": 2,
+        "tn": 15,
+        "precision": 1.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "cluster_count": 61,
+      "largest_cluster": 6
+    }
+  }
+}
